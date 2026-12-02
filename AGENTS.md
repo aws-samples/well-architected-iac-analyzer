@@ -49,7 +49,7 @@ top of `README.md` (above "Description") must stay in place.
 
 | Layer | Technology |
 |-------|-----------|
-| Infra-as-code | Python 3.11+ CDK v2 (`aws-cdk-lib==2.253.0`, `cdklabs.generative_ai_cdk_constructs==0.1.312`, `cdk-nag`), CDK CLI ≥ 2.x, Docker or Finch for image assets |
+| Infra-as-code | Python 3.11+ CDK v2 (`aws-cdk-lib==2.253.0`, `cdklabs.generative_ai_cdk_constructs==0.1.312`, `cdk-nag==2.38.2`), CDK CLI ≥ 2.1125.0 (cloud assembly schema 53), Docker or Finch for image assets |
 | Backend | Node ≥ 20.19 / 22.12 at runtime (Nest 12 packages are ESM-only and load via `require(esm)`; prod images use `public.ecr.aws/docker/library/node:alpine3.23`, the CFN deployer installs Node 24), NestJS 12 (`@nestjs/common`, `core`, `platform-express`, `platform-socket.io`, `websockets` 12.0.3, `@nestjs/config` 12.0.0, `@nestjs/throttler` 6.7.0; `@nestjs/cli` 11.0.21 / `schematics` 11.1.0 kept on 11 because schematics 12 requires TypeScript ≥ 6), `socket.io` 4.8.3, AWS SDK v3 `3.1000.0` (bedrock-runtime, bedrock-agent-runtime, dynamodb, s3, wellarchitected, lib-storage), `adm-zip` 0.6.1, `class-validator` 0.14.3, TypeScript 5.9.3 (CommonJS, ES2021, **lenient**: `strictNullChecks: false`, `noImplicitAny: false`) |
 | Frontend | React 19.2.3, Vite 8.0.16, TypeScript 5.9.3 (**strict**, `noUnusedLocals`/`noUnusedParameters` on), Cloudscape (`components` 3.0.1174, `chat-components` 1.0.89, `code-view` 3.0.94, `design-tokens` 3.0.68, `global-styles` 1.0.49, `collection-hooks`), `axios` 1.18.0, `socket.io-client` 4.8.3, `react-markdown` 10.1.0, `react-syntax-highlighter` 16.1.0, `react-rnd` 10.5.2 |
 | Containers | `node:alpine3.23` (backend, multi-stage), `nginx:stable-alpine-slim` (frontend, serves SPA + reverse proxy), both run as non-root. Prod Dockerfiles pull them from the Amazon ECR Public mirror of Docker Official Images (`public.ecr.aws/docker/library/…`, same digests as Docker Hub, no Docker Hub anonymous pull limits); dev Dockerfiles still use the Docker Hub names |
@@ -82,7 +82,7 @@ well-architected-iac-analyzer/
 ├── .semgrepignore                              ← Excludes */prompts/system-prompts.ts from html-in-template-string rules (prompts use XML-like tags).
 ├── package.json                                ← Root npm scripts only: dev:up / dev:down (docker) and dev:up:finch / dev:down:finch → ./dev.sh.
 ├── package-lock.json                           ← Lockfile for the (dependency-less) root package.
-├── requirements.txt                            ← CDK Python deps: aws-cdk-lib 2.253.0, constructs, cdklabs.generative_ai_cdk_constructs 0.1.312, cdk-nag.
+├── requirements.txt                            ← CDK Python deps: aws-cdk-lib 2.253.0, constructs, cdklabs.generative_ai_cdk_constructs 0.1.312, cdk-nag 2.38.2.
 ├── cdk.json                                    ← CDK app entry (`python3 app.py`) + feature-flag context.
 ├── app.py                                      ← CDK app: instantiates WAGenAIStack as `WA-IaC-Analyzer-{region}-GenAIStack`, registers cdk_nag AwsSolutionsChecks + centralized suppressions lists (stack-wide list + image-refresh list scoped to its CodeBuild project, applied only when enabled).
 ├── config.ini                                  ← [settings] source of truth for manual/script deploys: model_id, batch_size, vector_store_type, public_load_balancer, authentication, auth_type, certificate_arn, cognito/existing-cognito/oidc blocks, scheduled_image_refresh (disabled|manual|weekly) + image_refresh_schedule.
@@ -778,8 +778,11 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
 9. **README drift**: new-cognito config example has the typo `allback_urls` (should be `callback_urls`).
    When the default model changes, update `config.ini`, the CFN `ModelId` default, and every README
    mention (features, CFN parameter docs, manual-config section, local-dev `.env` example) together.
-10. **Pinning gaps**: `lambda_kb_synchronizer/requirements.txt` (`requests`) and root `requirements.txt`
-    (`cdk-nag`) are unpinned; everything else is exact-pinned — keep new deps pinned.
+10. **Pinning gaps**: `lambda_kb_synchronizer/requirements.txt` (`requests`) is unpinned; everything
+    else is exact-pinned — keep new deps pinned. Root `cdk-nag` is pinned to `2.38.2` (resolves with
+    aws-cdk-lib 2.253.0; 3.x does not) because the image refresh CodeBuild job installs
+    `requirements.txt` fresh on every run, so an unpinned rule pack could break unattended synths.
+    Bump it together with aws-cdk-lib.
 11. **CDK API drift**: `local_development/kb_storage_stack.py` uses deprecated
     `point_in_time_recovery=True`; the main stack uses `point_in_time_recovery_specification`.
 12. **`WellArchitectedService.getLensReview`** hardcodes the WA Framework lens (used only by
