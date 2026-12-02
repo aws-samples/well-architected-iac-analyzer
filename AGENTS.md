@@ -87,7 +87,7 @@ well-architected-iac-analyzer/
 ├── app.py                                      ← CDK app: instantiates WAGenAIStack as `WA-IaC-Analyzer-{region}-GenAIStack`, registers cdk_nag AwsSolutionsChecks + centralized suppressions lists (stack-wide list + image-refresh list scoped to its CodeBuild project, applied only when enabled).
 ├── config.ini                                  ← [settings] source of truth for manual/script deploys: model_id, batch_size, vector_store_type, public_load_balancer, authentication, auth_type, certificate_arn, cognito/existing-cognito/oidc blocks, scheduled_image_refresh (disabled|manual|weekly) + image_refresh_schedule.
 ├── finch-compose.dev.yaml                      ← Local dev compose: backend (:3000, hot reload, AUTH_DEV_MODE) + frontend (Vite :8080). Reads env from .env.
-├── deploy-wa-analyzer.sh                       ← Script deploy: prereq checks, config.ini validation (incl. image refresh keys), venv + npm installs, `cdk bootstrap` + `cdk deploy -c image_refresh_token=<UTC timestamp>` (always rebuilds images). `-a <stack>` enables auto-cleanup of the CFN deployer stack.
+├── deploy-wa-analyzer.sh                       ← Script deploy: prereq checks, config.ini validation (incl. image refresh keys), venv + npm installs, `cdk bootstrap` + `cdk deploy -c image_refresh_token=<UTC timestamp>` (always rebuilds both images, so every run, including every CFN deployer run, replaces the ECS tasks even with unchanged source and the refresh disabled). `-a <stack>` enables auto-cleanup of the CFN deployer stack.
 ├── destroy-wa-analyzer.sh                      ← Script teardown: prereq checks, venv, `cdk destroy --force` (5 s warning). Prefer CloudFormation console deletion.
 ├── trigger-image-refresh.sh                    ← AWS CLI only: `-r <region> [-s <stack-name>]` reads the `ImageRefreshProjectName` output of the stack (default `WA-IaC-Analyzer-{region}-GenAIStack`), starts the CodeBuild image refresh, prints build id + console link; `-w` polls until done (non-zero exit on failure).
 ├── dev.sh                                      ← Local dev manager: validates tools/creds (.env), installs all deps, runs `docker|finch compose -f finch-compose.dev.yaml up --build|down`.
@@ -677,7 +677,9 @@ directory, so keep synth copies and `-o` output there). Test `scheduled_image_re
 ### 7.3 Deploy / destroy (state-changing — confirm with the user first)
 
 - Script: `./deploy-wa-analyzer.sh -r <region> -c docker|finch [-a <deployerStack>]`,
-  `./destroy-wa-analyzer.sh -r <region> -c docker|finch`.
+  `./destroy-wa-analyzer.sh -r <region> -c docker|finch`. Behaviour change: every deploy-script run
+  (and so every CFN deployer run) rebuilds both images and makes ECS replace the tasks, interrupting
+  running analyses, even with unchanged source and `scheduled_image_refresh = disabled`. Intended.
 - Manual: `export CDK_DEPLOY_REGION=… CDK_DOCKER=… AWS_ECR_IGNORE_CREDS_STORAGE=true && cdk bootstrap && cdk deploy -c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)`
   (the token is optional but recommended, see §10).
 - Image refresh (when enabled): `./trigger-image-refresh.sh -r <region> [-s <stack-name>] [-w]`, the `ImageRefreshStartCommand`
@@ -826,7 +828,9 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
     new image tags. Without a token, CDK skips the build when the tag already exists in ECR. With
     `-c image_refresh_token=<value>` the value becomes `extra_hash` (new tags, new task definitions,
     ECS rollout) and `cache_disabled=True` (`docker build --no-cache`, so `apk upgrade` and `npm ci`
-    re-run; locally cached base images are not re-pulled, but a fresh CodeBuild/EC2 host always pulls).
+    re-run; a local Docker/Finch may reuse a cached base image because `--no-cache` does not force a
+    re-pull, so `docker pull` the two `public.ecr.aws/docker/library/…` base images first for the newest
+    ones; CodeBuild and the CFN deployer EC2 start from an empty cache and always pull).
     The token never changes the template otherwise. Trap: after an image refresh, a plain `cdk deploy`
     of unchanged source resolves the no-token hash, finds the old tag in ECR and rolls ECS back to the
     older images. `deploy-wa-analyzer.sh` therefore always passes a token. The CodeBuild job also

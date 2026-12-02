@@ -178,6 +178,8 @@ This option uses AWS CloudFormation to create a temporary deployment environment
 
 **The deployment process typically takes 15-20 minutes.**
 
+> **Note:** Every deployment through `deploy-wa-analyzer.sh` (which the CloudFormation deployment stack also runs) rebuilds both container images and makes Amazon ECS replace the frontend and backend tasks, even when nothing changed and the scheduled image refresh is disabled. Running analyses, IaC document generations and chat requests are interrupted, so redeploy in a quiet window.
+
 Once complete, you'll find a new CloudFormation stack named **WA-IaC-Analyzer-{region}-GenAIStack** containing all the deployed resources for this solution. Find the application URL in the stack outputs:
    - In the CloudFormation console, navigate to the **Outputs** tab of the stack named **WA-IaC-Analyzer-{region}-GenAIStack**
    - Look for the **FrontendURL** value
@@ -249,12 +251,14 @@ The script will automatically:
 - Check for prerequisites
 - Set up the Python virtual environment
 - Install all dependencies
-- Deploy the CDK stack (always rebuilding the container images with the latest base images and OS packages)
+- Deploy the CDK stack, always rebuilding both container images without the build cache
 - Provide post-deployment information
 
 After successful deployment, you can find the Application Load Balancer (ALB) DNS name in:
 1. The outputs of the `deploy-wa-analyzer.sh` script
 2. The outputs section of the CloudFormation stack named `WA-IaC-Analyzer-{region}-GenAIStack` in the AWS Console
+
+> **Note:** Every deployment through `deploy-wa-analyzer.sh` (which the CloudFormation deployment stack also runs) rebuilds both container images and makes Amazon ECS replace the frontend and backend tasks, even when nothing changed and the scheduled image refresh is disabled. Running analyses, IaC document generations and chat requests are interrupted, so redeploy in a quiet window. Builds in AWS CodeBuild and in the CloudFormation deployment stack start from an empty cache and pull the current base images. On a local machine, Docker or Finch may reuse a cached base image (`--no-cache` does not force a new pull), so if you want the newest base images, pull them first with `docker pull` (or `finch pull`) for `public.ecr.aws/docker/library/node:alpine3.23` and `public.ecr.aws/docker/library/nginx:stable-alpine-slim`. `apk upgrade` runs in every build.
 
 </details>
 
@@ -352,7 +356,7 @@ Deploy the stack:
 cdk deploy -c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)
 ```
 
-> **Note:** The optional `image_refresh_token` context value (any value that is unique per deployment) rebuilds the container images with the latest base images and OS packages, without using the local build cache, even if their source did not change. It is recommended on every deployment, and especially if you enabled the [scheduled image refresh](#keeping-the-container-images-patched): without it, a deployment of unchanged source can roll the ECS services back to images that are older than the last refresh. A plain `cdk deploy` (without the token) keeps the previous behavior.
+> **Note:** The optional `image_refresh_token` context value (any value that is unique per deployment) rebuilds both container images without the local build cache, even if their source did not change, so `apk upgrade` and the dependency installation run again. Amazon ECS then replaces the running tasks, which interrupts running analyses. On a local machine, Docker or Finch may reuse a cached base image (`--no-cache` does not force a new pull), so if you want the newest base images, pull them first with `docker pull` (or `finch pull`) for `public.ecr.aws/docker/library/node:alpine3.23` and `public.ecr.aws/docker/library/nginx:stable-alpine-slim`. `apk upgrade` runs in every build. It is recommended on every deployment, and especially if you enabled the [scheduled image refresh](#keeping-the-container-images-patched): without it, a deployment of unchanged source can roll the ECS services back to images that are older than the last refresh. A plain `cdk deploy` (without the token) keeps the previous behavior.
 
 After successful deployment, you can find the Application Load Balancer (ALB) DNS name in:
 1. The outputs of the `cdk deploy` command
@@ -669,7 +673,7 @@ To keep them patched against newly published OS and base image vulnerabilities, 
 
 | Value | Behavior |
 |-------|----------|
-| `disabled` (default) | Nothing is created. The images are rebuilt only when you redeploy the solution. |
+| `disabled` (default) | Nothing is created. The images are rebuilt only when you redeploy the solution (`deploy-wa-analyzer.sh` and the CloudFormation deployment stack always rebuild them, see below). |
 | `manual` | Creates the AWS CodeBuild project `WA-IaC-Analyzer-{region}-GenAIStack-ImageRefresh`, which you start on demand. |
 | `weekly` | Same as `manual`, plus an Amazon EventBridge rule that starts the refresh on `ImageRefreshSchedule` / `image_refresh_schedule` (default `cron(0 4 ? * SUN *)`, every Sunday at 04:00 UTC). |
 
@@ -692,7 +696,7 @@ To change the setting later, deploy the solution again with the new value. Setti
 - **Arm64 deployments:** if you deployed from an arm64 machine (for example Apple silicon), the images and the refresh build are arm64. Arm CodeBuild environments are not available in every AWS Region (see [compute types](https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-compute-types.html)).
 - **Access:** anyone who can start or update the CodeBuild project (`codebuild:StartBuild`, `codebuild:UpdateProject`) or write to the snapshot bucket (for example by changing its bucket policy) can run code with the permissions of the CDK deploy role. Restrict these permissions to administrators of this solution.
 - **KMS-encrypted CDK bootstrap bucket:** the snapshot is copied from the CDK assets bucket by the same kind of CDK copy function that already uploads the Well-Architected documents, so it needs no extra permissions. With the default bootstrap encryption or a key created with `cdk bootstrap --bootstrap-customer-key`, no action is needed. If you bootstrapped with your own key (`--bootstrap-kms-key-id`), its key policy must allow the copy functions of this stack to decrypt, as for any CDK asset this stack deploys. CodeBuild itself only reads the stack's own SSE-S3 encrypted snapshot bucket.
-- **Redeploying:** `deploy-wa-analyzer.sh` (and therefore the CloudFormation deployment stack) always rebuilds the images. If you deploy with `cdk deploy`, also pass `-c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)`, otherwise a deployment of unchanged source can roll the ECS services back to images that are older than the last refresh.
+- **Redeploying:** Every deployment through `deploy-wa-analyzer.sh` (which the CloudFormation deployment stack also runs) rebuilds both container images and makes Amazon ECS replace the frontend and backend tasks, even when nothing changed and the scheduled image refresh is disabled. Running analyses, IaC document generations and chat requests are interrupted, so redeploy in a quiet window. This is intended: every deployment picks up the latest OS packages. Builds in AWS CodeBuild and in the CloudFormation deployment stack start from an empty cache and pull the current base images. On a local machine, Docker or Finch may reuse a cached base image (`--no-cache` does not force a new pull), so if you want the newest base images, pull them first with `docker pull` (or `finch pull`) for `public.ecr.aws/docker/library/node:alpine3.23` and `public.ecr.aws/docker/library/nginx:stable-alpine-slim`. `apk upgrade` runs in every build. If you deploy with `cdk deploy`, also pass `-c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)`, otherwise a deployment of unchanged source can roll the ECS services back to images that are older than the last refresh.
 
 **Starting a refresh on demand**
 
