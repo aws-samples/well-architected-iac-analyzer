@@ -676,7 +676,7 @@ To keep them patched against newly published OS and base image vulnerabilities, 
 To change the setting later, deploy the solution again with the new value. Setting it back to `disabled` removes the CodeBuild project and the schedule.
 
 **What a refresh does**
-- Rebuilds both container images, without a build cache, from a snapshot of the source code and `config.ini` that you deployed, so they get the latest base images and OS packages. The snapshot only contains `app.py`, `cdk.json`, `config.ini`, `requirements.txt` and the `ecs_fargate_app` directory (no `node_modules`, build output, caches or dotfiles such as `.env`). Every deployment copies it into a dedicated S3 bucket of the stack that only the snapshot copy function can write to, and CodeBuild builds from that copy.
+- Rebuilds both container images, without a build cache, from a snapshot of the source code and `config.ini` that you deployed, so they get the latest base images and OS packages. The snapshot only contains `app.py`, `cdk.json`, `config.ini`, `requirements.txt` and the `ecs_fargate_app` directory (no `node_modules`, build output, caches, dotfiles such as `.env`, or `*.pem`, `*.key` and `id_rsa*` key files). Untracked files under `ecs_fargate_app` are included too, so don't keep secrets in that directory. Every deployment copies it into a dedicated S3 bucket of the stack that only the snapshot copy function can write to, and CodeBuild builds from that copy.
 - Redeploys the `WA-IaC-Analyzer-{region}-GenAIStack` stack with `cdk deploy`, using the CDK bootstrap roles of your account. Amazon ECS then replaces the frontend and backend tasks with the new images.
 - Builds on the same CPU architecture as your original deployment, so the Fargate architecture never changes.
 

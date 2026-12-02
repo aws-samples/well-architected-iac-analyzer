@@ -89,6 +89,8 @@ def image_refresh_schedule_error(schedule: str):
 # stay excluded as well; add an explicit "!" pattern if one is ever needed.
 # Everything a synth/deploy creates (.venv, cdk.out, __pycache__) is excluded,
 # so a synth from inside the extracted snapshot produces the same snapshot hash.
+# Untracked files under ecs_fargate_app/ are included (except the patterns below),
+# so secrets must never be stored there.
 IMAGE_REFRESH_SNAPSHOT_PATTERNS = [
     "*",
     ".*",
@@ -110,6 +112,9 @@ IMAGE_REFRESH_SNAPSHOT_PATTERNS = [
     ".finch",
     ".vscode",
     ".DS_Store",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
 ]
 
 
