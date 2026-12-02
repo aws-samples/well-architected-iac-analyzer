@@ -711,7 +711,7 @@ Only one refresh runs at a time. If the schedule fires while another refresh is 
    ./trigger-image-refresh.sh -r us-west-2 -w
    ```
 
-The build logs are available in the CodeBuild console and in the CloudWatch Logs log group `/aws/codebuild/WA-IaC-Analyzer-{region}-GenAIStack-ImageRefresh`.
+The build logs are available in the CodeBuild console and in the CloudWatch Logs log group `/aws/codebuild/WA-IaC-Analyzer-{region}-GenAIStack-ImageRefresh`, which the stack manages: logs are kept for 3 months, and the log group is deleted when you disable the refresh or delete the stack.
 
 ## Clean up
 

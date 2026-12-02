@@ -24,6 +24,7 @@ from aws_cdk import aws_events as events
 from aws_cdk import aws_events_targets as targets
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
+from aws_cdk import aws_logs as logs
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_s3_deployment as s3deploy
 from aws_cdk import aws_s3vectors as s3vectors
@@ -246,10 +247,23 @@ class WAGenAIStack(Stack):
                 codebuild.BuildEnvironmentVariable(value=deployment_stack_name)
             )
 
+        image_refresh_project_name = f"{self.stack_name}-ImageRefresh"
+
+        # Stack-managed build log group, so the logs are removed with the feature or
+        # the stack. It uses the CodeBuild default name because the project always
+        # grants itself access to /aws/codebuild/<project-name>.
+        image_refresh_log_group = logs.LogGroup(
+            self,
+            "ImageRefreshLogGroup",
+            log_group_name=f"/aws/codebuild/{image_refresh_project_name}",
+            retention=logs.RetentionDays.THREE_MONTHS,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+
         image_refresh_project = self.image_refresh_project = codebuild.Project(
             self,
             "ImageRefreshProject",
-            project_name=f"{self.stack_name}-ImageRefresh",
+            project_name=image_refresh_project_name,
             description=(
                 "Rebuilds the WA IaC Analyzer container images from the deployed "
                 "source snapshot (latest base images and OS packages) and redeploys "
@@ -293,6 +307,11 @@ class WAGenAIStack(Stack):
                         },
                     },
                 }
+            ),
+            logging=codebuild.LoggingOptions(
+                cloud_watch=codebuild.CloudWatchLoggingOptions(
+                    log_group=image_refresh_log_group
+                )
             ),
             timeout=Duration.minutes(90),
             concurrent_build_limit=1,
