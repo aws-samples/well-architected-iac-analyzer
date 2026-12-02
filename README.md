@@ -103,6 +103,11 @@ Additionally, an **interactive Analyzer Assistant chatbot** enables users to ask
   - Integrate custom lens documentation (PDF) with the Amazon Bedrock Knowledge Base for AI-powered analysis
   - See the [Custom Lenses Guide](/custom_lenses_use_case/README.md) for step-by-step instructions
 
+- **Optional scheduled container image refresh**:
+  - Keep the deployed container images patched against newly published OS and base image vulnerabilities, weekly or on demand (disabled by default)
+  - An AWS CodeBuild project in your account rebuilds the images from the source you deployed and redeploys the stack, without pulling new code
+  - See [Keeping the Container Images Patched](#keeping-the-container-images-patched)
+
 <details>
 
 <summary>Expand to see the list of supported AWS Official Lenses:</summary>
@@ -244,7 +249,7 @@ The script will automatically:
 - Check for prerequisites
 - Set up the Python virtual environment
 - Install all dependencies
-- Deploy the CDK stack
+- Deploy the CDK stack (always rebuilding the container images with the latest base images and OS packages)
 - Provide post-deployment information
 
 After successful deployment, you can find the Application Load Balancer (ALB) DNS name in:
@@ -344,8 +349,10 @@ cdk bootstrap
 
 Deploy the stack:
 ```bash
-cdk deploy
+cdk deploy -c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)
 ```
+
+> **Note:** The optional `image_refresh_token` context value (any value that is unique per deployment) rebuilds the container images with the latest base images and OS packages, without using the local build cache, even if their source did not change. It is recommended on every deployment, and especially if you enabled the [scheduled image refresh](#keeping-the-container-images-patched): without it, a deployment of unchanged source can roll the ECS services back to images that are older than the last refresh. A plain `cdk deploy` (without the token) keeps the previous behavior.
 
 After successful deployment, you can find the Application Load Balancer (ALB) DNS name in:
 1. The outputs of the `cdk deploy` command
@@ -391,6 +398,18 @@ After successful deployment, you can find the Application Load Balancer (ALB) DN
   - **Lower values (1-3)**: More conservative approach, reduces the risk of API throttling
   - **Higher values (6-30)**: Faster processing, but may increase the risk of API throttling (values above 12 typically require raised Amazon Bedrock requests/tokens-per-minute quotas for the selected model)
   - **Recommendation**: Start with the default value of 5 and adjust based on your experience with API throttling
+
+### Container Image Refresh Settings
+
+- **Scheduled Container Image Refresh** (`ScheduledImageRefresh`)
+  - `disabled` (Default): No additional resources are created
+  - `manual`: Creates an AWS CodeBuild project that you start on demand to rebuild the container images and redeploy the solution
+  - `weekly`: Same as `manual`, plus an Amazon EventBridge rule that starts the refresh on the **Image Refresh Schedule**
+  - See [Keeping the Container Images Patched](#keeping-the-container-images-patched) for what a refresh does and does not do
+
+- **Image Refresh Schedule (UTC)** (`ImageRefreshSchedule`)
+  - Default: `cron(0 4 ? * SUN *)` (every Sunday at 04:00 UTC)
+  - Any Amazon EventBridge [schedule expression](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-scheduled-rule-pattern.html) (`cron(...)` or `rate(...)`, e.g. `rate(7 days)`). Only used when `ScheduledImageRefresh` is `weekly`
 
 ### Authentication Settings
 
@@ -515,6 +534,20 @@ batch_size = 5
 
 If you experience API throttling errors during analysis, consider reducing the batch_size value. 
 
+### Scheduled Container Image Refresh
+
+Optionally create an in-account mechanism that rebuilds the container images with the latest base images and OS packages and redeploys the stack, weekly or on demand (see [Keeping the Container Images Patched](#keeping-the-container-images-patched)):
+
+```ini
+[settings]
+# disabled (default), manual or weekly
+scheduled_image_refresh = weekly
+# EventBridge schedule expression (UTC), only used when scheduled_image_refresh = weekly
+image_refresh_schedule = cron(0 4 ? * SUN *)
+```
+
+If these keys are missing (for example in an older `config.ini`), the refresh is disabled.
+
 ### Load Balancer Scheme Selection
 
 By default, this project will deploy the Load Balancer scheme as [**internet-facing**](https://docs.aws.amazon.com./elasticloadbalancing/latest/userguide/how-elastic-load-balancing-works.html#load-balancer-scheme) **(Public load balancer)**, making it accessible from the internet.
@@ -627,6 +660,57 @@ If you plan to use OIDC authentication (`auth_type = oidc`), follow these steps:
    ```
 
 </details>
+
+## Keeping the Container Images Patched
+
+The frontend (nginx) and backend (Node.js) container images are built during deployment, including an `apk upgrade` that applies the latest Alpine Linux package updates. CDK reuses an existing image as long as the source it is built from does not change, so the running images do not pick up base image or OS security patches that are published after your deployment.
+
+To keep them patched against newly published OS and base image vulnerabilities, enable the optional **scheduled image refresh** with the `ScheduledImageRefresh` CloudFormation parameter or the `scheduled_image_refresh` setting in `config.ini`:
+
+| Value | Behavior |
+|-------|----------|
+| `disabled` (default) | Nothing is created. The images are rebuilt only when you redeploy the solution. |
+| `manual` | Creates the AWS CodeBuild project `WA-IaC-Analyzer-{region}-GenAIStack-ImageRefresh`, which you start on demand. |
+| `weekly` | Same as `manual`, plus an Amazon EventBridge rule that starts the refresh on `ImageRefreshSchedule` / `image_refresh_schedule` (default `cron(0 4 ? * SUN *)`, every Sunday at 04:00 UTC). |
+
+To change the setting later, deploy the solution again with the new value. Setting it back to `disabled` removes the CodeBuild project and the schedule.
+
+**What a refresh does**
+- Rebuilds both container images, without a build cache, from a snapshot of the source code and `config.ini` that you deployed, so they get the latest base images and OS packages. The snapshot only contains `app.py`, `cdk.json`, `config.ini`, `requirements.txt` and the `ecs_fargate_app` directory (no `node_modules`, build output, caches or dotfiles such as `.env`), and is stored with the other CDK assets in your CDK bootstrap bucket.
+- Redeploys the `WA-IaC-Analyzer-{region}-GenAIStack` stack with `cdk deploy`, using the CDK bootstrap roles of your account. Amazon ECS then replaces the frontend and backend tasks with the new images.
+- Builds on the same CPU architecture as your original deployment, so the Fargate architecture never changes.
+
+**What a refresh does not do**
+- It never pulls new code from GitHub and does not change the deployed application version or settings. This is deliberate: it only redeploys what you already reviewed and deployed, including your own changes or fork.
+- It does not update application dependencies (the npm packages are installed from the pinned lock files) or bring new features and fixes from this repository. Those still require a normal deployment (CloudFormation deployment stack, `deploy-wa-analyzer.sh` or `cdk deploy`), which also updates the snapshot used by the next refresh.
+
+**Considerations**
+- **Interruptions:** while ECS replaces the tasks, running analyses, IaC document generations and chat requests are interrupted (stored results are kept). Schedule the refresh in a quiet window and avoid starting it while users are working.
+- **Container image storage:** each refresh pushes two new images to the CDK assets Amazon ECR repository (`cdk-<qualifier>-container-assets-<account>-<region>`), which adds storage cost over time. You can remove images that the stack no longer uses, but never delete the images referenced by the current ECS task definitions.
+- **Deployment side effects and cost:** like every deployment of this stack, a refresh also re-runs the Knowledge Base synchronizer. Each refresh is billed as [AWS CodeBuild](https://aws.amazon.com/codebuild/pricing/) build minutes.
+- **Base image pulls:** the base images are pulled from Docker Hub. If a refresh fails because of a pull rate limit (`toomanyrequests`), start it again later.
+- **Arm64 deployments:** if you deployed from an arm64 machine (for example Apple silicon), the images and the refresh build are arm64. Arm CodeBuild environments are not available in every AWS Region (see [compute types](https://docs.aws.amazon.com/codebuild/latest/userguide/build-env-ref-compute-types.html)).
+- **Access:** the project can deploy the stack with the CDK bootstrap roles, so only grant `codebuild:StartBuild` and `codebuild:UpdateProject` on it to administrators of this solution.
+- **Redeploying:** `deploy-wa-analyzer.sh` (and therefore the CloudFormation deployment stack) always rebuilds the images. If you deploy with `cdk deploy`, also pass `-c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)`, otherwise a deployment of unchanged source can roll the ECS services back to images that are older than the last refresh.
+
+**Starting a refresh on demand**
+
+Only one refresh runs at a time. Use one of these options:
+1. **AWS console:** open the `ImageRefreshConsoleUrl` output of the `WA-IaC-Analyzer-{region}-GenAIStack` stack and choose **Start build**.
+2. **AWS CLI:** run the command from the `ImageRefreshStartCommand` stack output, for example:
+   ```bash
+   aws codebuild start-build --project-name WA-IaC-Analyzer-us-west-2-GenAIStack-ImageRefresh --region us-west-2
+   ```
+3. **Helper script** (requires only the AWS CLI):
+   ```bash
+   chmod +x trigger-image-refresh.sh
+   # Start a refresh and print the build ID and console link
+   ./trigger-image-refresh.sh -r us-west-2
+   # Start a refresh and wait until it finishes (exits with a non-zero status if it fails)
+   ./trigger-image-refresh.sh -r us-west-2 -w
+   ```
+
+The build logs are available in the CodeBuild console and in the CloudWatch Logs log group `/aws/codebuild/WA-IaC-Analyzer-{region}-GenAIStack-ImageRefresh`.
 
 ## Clean up
 

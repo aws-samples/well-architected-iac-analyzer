@@ -84,11 +84,12 @@ well-architected-iac-analyzer/
 ├── package-lock.json                           ← Lockfile for the (dependency-less) root package.
 ├── requirements.txt                            ← CDK Python deps: aws-cdk-lib 2.253.0, constructs, cdklabs.generative_ai_cdk_constructs 0.1.312, cdk-nag.
 ├── cdk.json                                    ← CDK app entry (`python3 app.py`) + feature-flag context.
-├── app.py                                      ← CDK app: instantiates WAGenAIStack as `WA-IaC-Analyzer-{region}-GenAIStack`, registers cdk_nag AwsSolutionsChecks + centralized suppressions list.
-├── config.ini                                  ← [settings] source of truth for manual/script deploys: model_id, batch_size, vector_store_type, public_load_balancer, authentication, auth_type, certificate_arn, cognito/existing-cognito/oidc blocks.
+├── app.py                                      ← CDK app: instantiates WAGenAIStack as `WA-IaC-Analyzer-{region}-GenAIStack`, registers cdk_nag AwsSolutionsChecks + centralized suppressions lists (stack-wide list + image-refresh list scoped to its CodeBuild project, applied only when enabled).
+├── config.ini                                  ← [settings] source of truth for manual/script deploys: model_id, batch_size, vector_store_type, public_load_balancer, authentication, auth_type, certificate_arn, cognito/existing-cognito/oidc blocks, scheduled_image_refresh (disabled|manual|weekly) + image_refresh_schedule.
 ├── finch-compose.dev.yaml                      ← Local dev compose: backend (:3000, hot reload, AUTH_DEV_MODE) + frontend (Vite :8080). Reads env from .env.
-├── deploy-wa-analyzer.sh                       ← Script deploy: prereq checks, config.ini validation, venv + npm installs, `cdk bootstrap` + `cdk deploy`. `-a <stack>` enables auto-cleanup of the CFN deployer stack.
+├── deploy-wa-analyzer.sh                       ← Script deploy: prereq checks, config.ini validation (incl. image refresh keys), venv + npm installs, `cdk bootstrap` + `cdk deploy -c image_refresh_token=<UTC timestamp>` (always rebuilds images). `-a <stack>` enables auto-cleanup of the CFN deployer stack.
 ├── destroy-wa-analyzer.sh                      ← Script teardown: prereq checks, venv, `cdk destroy --force` (5 s warning). Prefer CloudFormation console deletion.
+├── trigger-image-refresh.sh                    ← AWS CLI only: `-r <region>` reads the `ImageRefreshProjectName` output of `WA-IaC-Analyzer-{region}-GenAIStack`, starts the CodeBuild image refresh, prints build id + console link; `-w` polls until done (non-zero exit on failure).
 ├── dev.sh                                      ← Local dev manager: validates tools/creds (.env), installs all deps, runs `docker|finch compose -f finch-compose.dev.yaml up --build|down`.
 ├── assets/                                     ← Images used by README.
 │   ├── wa_genai_app_diagram.png                ← Solution architecture diagram.
@@ -98,7 +99,7 @@ well-architected-iac-analyzer/
 │   ├── wa_aic_analyzer_screenshot_chat.png     ← UI screenshot: Analyzer Assistant chat.
 │   └── wa_aic_analyzer_screenshot_template_generation.png  ← UI screenshot: generated IaC document tab.
 ├── cfn_deployment_stacks/
-│   └── iac-analyzer-deployment-stack.yaml      ← Option-1 deployer: parameters/rules for all config.ini settings, VPC + EC2 (t3.xlarge AL2023) with cfn-init configsets that install tooling, clone GitHub `main`, sed-rewrite config.ini, run deploy-wa-analyzer.sh, cfn-signal, then emit an EventBridge "Stack Cleanup Request" to self-delete.
+│   └── iac-analyzer-deployment-stack.yaml      ← Option-1 deployer: parameters/rules for all config.ini settings, VPC + EC2 (t3.xlarge AL2023) with cfn-init configsets that install tooling, clone GitHub `main`, sed-rewrite config.ini (incl. `ScheduledImageRefresh`/`ImageRefreshSchedule`), run deploy-wa-analyzer.sh, cfn-signal, then emit an EventBridge "Stack Cleanup Request" to self-delete.
 ├── custom_lenses_use_case/
 │   └── README.md                               ← Step-by-step guide for adding Custom Lenses (WA Tool lens JSON → publish → SSM parameter → run KB synchronizer → upload PDF → sync KB), plus removal & troubleshooting.
 ├── localization/
@@ -109,7 +110,7 @@ well-architected-iac-analyzer/
 │   ├── kb_storage_stack.py                     ← KBStorageStack: WA docs bucket, KB (S3 Vectors or OSS), test workload, SSM custom-lenses param, KB synchronizer Lambda + weekly rule + trigger, optional analysis bucket/table, outputs for .env. Duplicates KB code from wa_genai_stack.py — change both.
 │   └── requirements.txt                        ← Same CDK deps as root (without cdk-nag).
 └── ecs_fargate_app/                            ← Everything deployed by the CDK stack.
-    ├── wa_genai_stack.py                       ← THE main CDK stack (WAGenAIStack): config.ini parsing, auth actions (new/existing Cognito, OIDC), S3/DynamoDB, KB (2 variants), test workload CR, custom-lenses SSM param, KB synchronizer Lambda + weekly rule + deploy-time trigger, Docker image assets, task role IAM, VPC/ECS/Cloud Map, ALB-fronted frontend service, backend service, migration Lambda + trigger, optional stack-cleanup Lambda/rule, CfnOutputs.
+    ├── wa_genai_stack.py                       ← THE main CDK stack (WAGenAIStack): config.ini parsing, auth actions (new/existing Cognito, OIDC), S3/DynamoDB, KB (2 variants), test workload CR, custom-lenses SSM param, KB synchronizer Lambda + weekly rule + deploy-time trigger, Docker image assets, task role IAM, VPC/ECS/Cloud Map, ALB-fronted frontend service, backend service, migration Lambda + trigger, optional stack-cleanup Lambda/rule, optional image refresh (source snapshot asset, CodeBuild project, weekly EventBridge rule), CfnOutputs.
     ├── finch/                                  ← Container build + nginx config (used by both Docker and Finch).
     │   ├── backend.Dockerfile                  ← Prod backend: multi-stage node:alpine3.23, `npm ci` → `nest build` → prod deps only, non-root `node`, HEALTHCHECK :3000, `node dist/main`.
     │   ├── backend.dev.Dockerfile              ← Dev backend: full deps + global @nestjs/cli, `npm run start:dev` (watch); src mounted by compose.
@@ -564,18 +565,19 @@ above; it runs once on stack creation (custom resource with a fixed physical id)
 
 | Area | Resources / notes |
 |------|-------------------|
-| Config | `config.ini` parsed with `configparser` in `__init__`; `AUTO_CLEANUP` / `DEPLOYMENT_STACK_NAME` env vars (set by `deploy-wa-analyzer.sh -a`) enable the cleanup Lambda. Container image platform follows the **host CPU** (`platform.machine()` → amd64/arm64) for both Fargate runtime and Docker build args. |
+| Config | `config.ini` parsed with `configparser` in `__init__`; `AUTO_CLEANUP` / `DEPLOYMENT_STACK_NAME` env vars (set by `deploy-wa-analyzer.sh -a`) enable the cleanup Lambda. Container image platform follows the **host CPU** (`platform.machine()` → amd64/arm64) for both Fargate runtime and Docker build args. Optional context `image_refresh_token` → `extra_hash` + `cache_disabled` on both `DockerImageAsset`s (§10). |
 | Storage | `S3AccessLogsBucket` (365-day lifecycle), `AnalysisStorageBucket`, WA docs bucket (all SSE-S3, block public, enforce SSL, `RemovalPolicy.DESTROY` + auto-delete), `AnalysisMetadataTable` (userId/fileId), `LensMetadataTable` (lensAlias) — both PAY_PER_REQUEST with PITR. `BucketDeployment` seeds `well_architected_docs/` → `wellarchitected/`. |
 | KB | S3 Vectors (default) or OSS variant (§4.8). |
 | WA Tool | `TestWorkload` custom resource (`DO-NOT-DELETE_WAIaCAnalyzerApp_{region}_{rand}`) used by the synchronizer; deleted on stack delete. |
 | Lambdas | `KbLambdaSynchronizer` (+ role, weekly rule, `KbLambdaTrigger` CR that re-invokes on every deploy), `MigrationLambda` (+ `MigrationTrigger` CR, create-only), optional `StackCleanupLambda` + EventBridge rule (`source: iac.analyzer.deployment`, `detail-type: Stack Cleanup Request`, `detail.stack-name`). All bundled with `pip install -r requirements.txt` in the runtime's bundling image. |
 | SSM | `CustomLensesParameter` `/wa-iac-analyzer/{region}/custom-lenses`. |
+| Image refresh (opt-in, `scheduled_image_refresh = manual\|weekly`; nothing when `disabled`) | `ImageRefreshSourceSnapshot` (`s3_assets.Asset` of the repo root, allowlist `IMAGE_REFRESH_SNAPSHOT_PATTERNS`: `app.py`, `cdk.json`, `config.ini`, `requirements.txt`, `ecs_fargate_app/**` minus `node_modules`/`dist`/caches/dotfiles); `ImageRefreshProject` CodeBuild project `{stack}-ImageRefresh` (S3 source = snapshot, privileged, MEDIUM, concurrency 1, 90 min, no VPC, AL2023 standard image matching the synth host arch: `amazonlinux-aarch64-standard:3.0` / `amazonlinux-x86_64-standard:5.0`; buildspec: python 3.12 + nodejs 22, venv + `pip install -r requirements.txt`, `npm install -g aws-cdk`, `cdk deploy $STACK_NAME --require-approval never -c image_refresh_token=<UTC timestamp>-<build number>`; env reproduces synth-time `CDK_DEPLOY_REGION`, `AUTO_CLEANUP`, `DEPLOYMENT_STACK_NAME`). Role: `sts:AssumeRole` on `cdk-*-{deploy,file-publishing,image-publishing,lookup}-role-{account}-{region}` only, S3 read on the snapshot object, logs/report-group construct defaults. `weekly` adds `ImageRefreshScheduleRule` (`events.Rule`, `image_refresh_schedule`) targeting the project. |
 | Network | VPC `10.0.0.0/16`, 2 AZs, 1 NAT, public + private-with-egress subnets; ECS cluster with Container Insights v2; Cloud Map private namespace `internal`. Security groups: ALB → frontend :8080, frontend → backend :3000. |
 | Frontend service | `ApplicationLoadBalancedFargateService` (image asset `finch/frontend.Dockerfile`, port 8080, `public_load_balancer` from config, `min_healthy_percent=100`). With auth: ACM cert, HTTPS + HTTP→HTTPS redirect, `SslPolicy.TLS13_13`, listener default action replaced by `AuthenticateCognitoAction` or `authenticate_oidc` (`DefaultAuth`). ALB attributes: idle timeout 3600 s, drop invalid headers, access logs to the logs bucket. Health check `/healthz`. |
 | Cognito | `new-cognito`: `WAAnalyzerUserPool` (email sign-in, self-signup off, strong password policy), domain prefix with **new managed login** + `CfnManagedLoginBranding`, client with secret (id/access 2 h, refresh 1 day, code grant, `openid`). `existing-cognito`: imports pool/client/domain. `oidc`: reads Secrets Manager secret **`WAIaCAnalyzerOIDCSecret`** (must pre-exist in the region). |
 | Backend service | `FargateTaskDefinition` with **task role `AppExecuteRole`** (WA Tool actions scoped by `aws:ResourceTag/WorkloadName` ∈ `DO_NOT_DELETE_temp_IaCAnalyzer_*`, `IaCAnalyzer_*`; Bedrock InvokeModel/Retrieve/RetrieveAndGenerate/GetInferenceProfile on foundation models, inference profiles and the KB; S3 RW on analysis bucket, R on docs bucket; DynamoDB RW on metadata table, R on lens table), container env (§6), Cloud Map name `backend`, private subnets. |
-| Outputs | `FrontendURL`, `KnowledgeBaseID`, `WellArchitectedDocsS3Bucket`, `VpcId`, `PublicSubnetId`, `VectorStoreType`, `AuthenticationType`/`CognitoDomain` (when auth), `AnalysisStorageBucketName`, `AnalysisMetadataTableName`, `LensMetadataTableName`, `CustomLensesSSMParameter`, `S3AccessLogsBucketName`. |
-| cdk_nag | `AwsSolutionsChecks(verbose=True)` on every synth; suppressions are a single list in `app.py` with written justifications (L1, IAM4, IAM5, S1, VPC7, ELB2, EC23, ECS2, COG2, COG3, COG8). Prefer fixing the resource; add a suppression there only with a reason. |
+| Outputs | `FrontendURL`, `KnowledgeBaseID`, `WellArchitectedDocsS3Bucket`, `VpcId`, `PublicSubnetId`, `VectorStoreType`, `AuthenticationType`/`CognitoDomain` (when auth), `AnalysisStorageBucketName`, `AnalysisMetadataTableName`, `LensMetadataTableName`, `CustomLensesSSMParameter`, `S3AccessLogsBucketName`; with image refresh enabled also `ImageRefreshProjectName`, `ImageRefreshStartCommand`, `ImageRefreshConsoleUrl`. |
+| cdk_nag | `AwsSolutionsChecks(verbose=True)` on every synth; suppressions are a single stack-wide list in `app.py` with written justifications (L1, IAM4, IAM5, S1, VPC7, ELB2, EC23, ECS2, COG2, COG3, COG8), plus `image_refresh_nagsuppression_checks` (CB4, IAM5) applied to the image refresh project and its children only when it exists. Stack-wide suppressions are written to the template `Metadata`, so editing them changes every synthesized template. Prefer fixing the resource; add a suppression there only with a reason. |
 
 **CFN deployment stack** (`cfn_deployment_stacks/iac-analyzer-deployment-stack.yaml`): parameters
 mirror `config.ini`; `Rules` enforce required combinations; an EC2 (`t3.xlarge`, AL2023, encrypted
@@ -611,6 +613,8 @@ the analysis bucket/table, and prints the outputs needed for `.env`.
 | `existing_user_pool_arn`, `existing_user_pool_client_id`, `existing_user_pool_domain`, `existing_cognito_logout_url` | `auth_config.cognito` | — | — | CFN `Existing*` |
 | `oidc_issuer`, `oidc_client_id`, `oidc_authorization_endpoint`, `oidc_token_endpoint`, `oidc_user_info_endpoint`, `oidc_logout_url` | `auth_config.oidc` | — | — | CFN `Oidc*`; secret `WAIaCAnalyzerOIDCSecret` |
 | `extended_context_window` (**not present in shipped config.ini**; fallback `False`) | `extended_context_window` | `EXTENDED_CONTEXT_WINDOW` | `aws.bedrock.extendedContextWindow` | not in CFN stack |
+| `scheduled_image_refresh` (`disabled` default \| `manual` \| `weekly`; missing/empty → `disabled`) | `image_refresh_mode` (`parse_image_refresh_config`) | — | — | CFN `ScheduledImageRefresh`, `deploy-wa-analyzer.sh` validation, README |
+| `image_refresh_schedule` (default `cron(0 4 ? * SUN *)`, UTC; must match `^(cron\|rate)\([0-9A-Za-z ,*?/#-]+\)$`) | `image_refresh_schedule` | — | — | CFN `ImageRefreshSchedule` (same `AllowedPattern`), `deploy-wa-analyzer.sh` validation, README |
 
 Other backend env: `AWS_REGION` (fallback `CDK_DEPLOY_REGION`), `WA_DOCS_S3_BUCKET`,
 `KNOWLEDGE_BASE_ID`, `LENS_METADATA_TABLE`, `ANALYSIS_STORAGE_BUCKET`, `ANALYSIS_METADATA_TABLE`,
@@ -618,7 +622,8 @@ Other backend env: `AWS_REGION` (fallback `CDK_DEPLOY_REGION`), `WA_DOCS_S3_BUCK
 `AUTH_DEV_EMAIL`, `OUTPUT_LANGUAGE` (default `en`), `PORT` (default 3000).
 
 Deploy-time env: `CDK_DEPLOY_REGION`, `CDK_DOCKER=docker|finch`, `AWS_ECR_IGNORE_CREDS_STORAGE=true`,
-`AUTO_CLEANUP`, `DEPLOYMENT_STACK_NAME`.
+`AUTO_CLEANUP`, `DEPLOYMENT_STACK_NAME` (all reproduced as CodeBuild env vars by the image refresh
+project). Deploy-time context: `-c image_refresh_token=<unique>` (§10).
 
 **When adding or renaming a setting, update all of:** `config.ini` → `wa_genai_stack.py` → CFN
 `Parameters` + `update-config.sh` sed block → `configuration.ts` → `finch-compose.dev.yaml` →
@@ -652,6 +657,7 @@ cd ecs_fargate_app/frontend && npm ci && npm run build
 python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 export CDK_DEPLOY_REGION=us-west-2 CDK_DOCKER=docker AWS_ECR_IGNORE_CREDS_STORAGE=true
 cdk synth            # cdk_nag errors fail the synth; fix or suppress in app.py with a reason
+cdk synth -c image_refresh_token=test   # only the two image tags may change vs. a synth without it
 
 # Lambdas (no tests) — at least byte-compile
 python3 -m py_compile ecs_fargate_app/lambda_*/**.py
@@ -660,11 +666,23 @@ python3 -m py_compile ecs_fargate_app/lambda_*/**.py
 There are no unit tests; `npm run lint` fails in both packages (no eslint config). Don't claim a
 change is verified unless the relevant `npm run build` / `cdk synth` passed.
 
+Synth notes: the shipped `config.ini` has `authentication = True` with an empty `certificate_arn`, so
+synth fails until you set a (placeholder) certificate ARN and Cognito values or disable auth; use a
+temporary copy, never commit them. aws-cdk-lib 2.253.0 emits cloud assembly schema 53, which needs
+CDK CLI ≥ 2.1125.0. Lambda bundling needs a running Docker/Finch (the Finch VM only mounts the home
+directory, so keep synth copies and `-o` output there). Test `scheduled_image_refresh` changes with
+`disabled` (must be byte-identical to `main` after normalizing the random `TestWorkload` id and the
+`KbLambdaTrigger` timestamp, see §10), `manual` and `weekly`.
+
 ### 7.3 Deploy / destroy (state-changing — confirm with the user first)
 
 - Script: `./deploy-wa-analyzer.sh -r <region> -c docker|finch [-a <deployerStack>]`,
   `./destroy-wa-analyzer.sh -r <region> -c docker|finch`.
-- Manual: `export CDK_DEPLOY_REGION=… CDK_DOCKER=… AWS_ECR_IGNORE_CREDS_STORAGE=true && cdk bootstrap && cdk deploy`.
+- Manual: `export CDK_DEPLOY_REGION=… CDK_DOCKER=… AWS_ECR_IGNORE_CREDS_STORAGE=true && cdk bootstrap && cdk deploy -c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)`
+  (the token is optional but recommended, see §10).
+- Image refresh (when enabled): `./trigger-image-refresh.sh -r <region> [-w]`, the `ImageRefreshStartCommand`
+  output, or **Start build** in the console. It redeploys the stack (ECS task replacement), so it is a
+  production change too.
 - Stack name `WA-IaC-Analyzer-{region}-GenAIStack`. Prefer deleting via the CloudFormation console.
 - WA Tool workload naming: CDK scratch `DO-NOT-DELETE_WAIaCAnalyzerApp_{region}_{rand}` (local dev:
   `…AppKB_…`), app temp `DO_NOT_DELETE_temp_IaCAnalyzer_{rand}` (auto-deleted after analysis / >24 h),
@@ -686,6 +704,7 @@ change is verified unless the relevant `npm run build` / `cdk synth` passed.
 | Change KB/vector store infra | `wa_genai_stack.py` **and** `local_development/kb_storage_stack.py` |
 | Add an official lens | `additional_lenses` list in `kb_synchronizer.py` (URL, pdfName, lensName, lensArn, description); README lens list |
 | Add a config setting | §6 checklist |
+| Add a file that `cdk deploy` needs outside `ecs_fargate_app/` | `IMAGE_REFRESH_SNAPSHOT_PATTERNS` in `wa_genai_stack.py` (add a `!` pattern), otherwise the image refresh build will not have it |
 
 ---
 
@@ -720,6 +739,11 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
 - Containers run as non-root; ALB drops invalid headers; S3 buckets private/SSL-only/encrypted;
   IAM scoped by workload tags; VPC DNS resolver pinned in nginx.
 - Never echo secret values; `WAIaCAnalyzerOIDCSecret` is referenced by name only.
+- Image refresh: the snapshot allowlist excludes dotfiles (`.env*`, `.git`, `.venv`), `node_modules`,
+  build output and caches; the CodeBuild role can only assume the CDK bootstrap roles and read its own
+  snapshot object; buildspec values come from env vars (never interpolated into shell lines); the
+  schedule is validated with the same character-restricted pattern in Python, bash and the CFN
+  `AllowedPattern` (the deployer pastes it into a root shell script). The job never pulls code from GitHub.
 
 ---
 
@@ -768,7 +792,10 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
     images and an ARM64 Fargate runtime platform; dev Dockerfiles default `PLATFORM=arm64`, prod
     Dockerfiles default `amd64` (CDK passes the correct build arg).
 16. The KB synchronizer re-runs on **every** `cdk deploy` (timestamped custom resource) and can take
-    several minutes; results appear asynchronously (`InvocationType: Event`).
+    several minutes; results appear asynchronously (`InvocationType: Event`). This includes every image
+    refresh run. Every synth also generates a new `random_id` (`uuid4`) for the `TestWorkload` custom
+    resource parameters, so each deploy issues a harmless `listLensReviews` update; diff templates only
+    after normalizing that id and the `KbLambdaSynchronizerTrigger-<timestamp>`.
 17. **All `@nestjs/*` runtime packages must share one major version.** Dependabot's grouped bump
     (PR #198) moved `core`/`platform-express`/`platform-socket.io`/`websockets` to 12.x but left
     `@nestjs/common` on 11.x and `@nestjs/config` on 4.x (peer `^10 || ^11`), so `npm install` in
@@ -784,6 +811,24 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
     update fails, compare the failing action with the resource type's handler permissions
     (`aws cloudformation describe-type --type RESOURCE --type-name <Type>` → `handlers`). Keep the
     template under 51,200 bytes so `--template-body` keeps working (the console upload goes via S3).
+19. **Image asset hashes and `image_refresh_token`.** Both `DockerImageAsset`s use
+    `directory="ecs_fargate_app"` with no `.dockerignore`, so their hash covers everything in that
+    directory, including `wa_genai_stack.py`, the Lambda sources, `__pycache__/*.pyc` (whose header embeds
+    the source mtime), and any local `node_modules`/`dist`. Any edit there or a different checkout yields
+    new image tags. Without a token, CDK skips the build when the tag already exists in ECR. With
+    `-c image_refresh_token=<value>` the value becomes `extra_hash` (new tags, new task definitions,
+    ECS rollout) and `cache_disabled=True` (`docker build --no-cache`, so `apk upgrade` and `npm ci`
+    re-run; locally cached base images are not re-pulled, but a fresh CodeBuild/EC2 host always pulls).
+    The token never changes the template otherwise. Trap: after an image refresh, a plain `cdk deploy`
+    of unchanged source resolves the no-token hash, finds the old tag in ECR and rolls ECS back to the
+    older images. `deploy-wa-analyzer.sh` therefore always passes a token. The CodeBuild job also
+    passes one per build. Each refresh leaves two more images in the CDK assets ECR repository.
+20. **Image refresh snapshot hash must be stable.** The snapshot is fingerprinted from the allowlisted
+    files only, so a synth from inside the extracted snapshot (with `.venv`, `cdk.out`, `__pycache__`)
+    yields the same asset hash and the refresh does not modify its own CodeBuild project. If you add an
+    exclusion or inclusion, re-check that. Glob patterns use minimatch `matchBase`: a slash-less pattern
+    such as `assets` would also drop `frontend/src/assets`, which is why the README `assets/` folder is
+    excluded only through the top-level `*`.
 
 ---
 
