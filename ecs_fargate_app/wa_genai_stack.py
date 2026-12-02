@@ -25,7 +25,6 @@ from aws_cdk import aws_events_targets as targets
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_s3 as s3
-from aws_cdk import aws_s3_assets as s3_assets
 from aws_cdk import aws_s3_deployment as s3deploy
 from aws_cdk import aws_s3vectors as s3vectors
 from aws_cdk import aws_secretsmanager as aws_secretsmanager
@@ -116,21 +115,68 @@ class WAGenAIStack(Stack):
         build_architecture: str,
         auto_cleanup: bool,
         deployment_stack_name: str,
+        access_logs_bucket: s3.IBucket,
     ):
         """
         Create the opt-in resources that rebuild the container images (fresh base
         images and OS packages) from the deployed source and redeploy this stack:
-        a source snapshot asset, a CodeBuild project and, for "weekly", an
-        EventBridge schedule. Code is never pulled from GitHub: the job redeploys
-        exactly the source and config.ini of the last deployment.
+        a write-protected copy of the source snapshot, a CodeBuild project and, for
+        "weekly", an EventBridge schedule. Code is never pulled from GitHub: the job
+        redeploys exactly the source and config.ini of the last deployment.
         """
-        # Snapshot of the CDK app (source + config.ini) that was deployed
-        source_snapshot = s3_assets.Asset(
+        # Dedicated bucket for the source snapshot. The CDK assets bucket is shared
+        # and writable by the file publishing role, so CodeBuild must not build from
+        # it: whoever replaces the snapshot would run code with deploy permissions.
+        snapshot_bucket = s3.Bucket(
+            self,
+            "ImageRefreshSourceBucket",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+            enforce_ssl=True,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            server_access_logs_bucket=access_logs_bucket,
+            server_access_logs_prefix="image-refresh-source-logs/",
+        )
+
+        # Copy the snapshot of the CDK app (source + config.ini) that is being
+        # deployed into that bucket, as a zip (extract=False, prune keeps only the
+        # current snapshot). The distinct memory limit gives this deployment its own
+        # handler function and role (BucketDeployment shares one singleton handler per
+        # memory/storage/VPC setting), so the write exception below only covers it.
+        snapshot_deployment = s3deploy.BucketDeployment(
             self,
             "ImageRefreshSourceSnapshot",
-            path=CDK_APP_ROOT,
-            exclude=IMAGE_REFRESH_SNAPSHOT_PATTERNS,
-            ignore_mode=cdk.IgnoreMode.GLOB,
+            sources=[
+                s3deploy.Source.asset(
+                    CDK_APP_ROOT,
+                    exclude=IMAGE_REFRESH_SNAPSHOT_PATTERNS,
+                    ignore_mode=cdk.IgnoreMode.GLOB,
+                )
+            ],
+            destination_bucket=snapshot_bucket,
+            extract=False,
+            prune=True,
+            memory_limit=256,
+        )
+        snapshot_object_key = cdk.Fn.select(0, snapshot_deployment.object_keys)
+
+        # Only the snapshot copy handler may create, replace or modify objects.
+        # Deletes (auto-delete on stack removal, prune) and bucket policy updates
+        # (auto-delete) are not restricted here.
+        snapshot_bucket.add_to_resource_policy(
+            iam.PolicyStatement(
+                sid="DenyObjectWritesExceptSnapshotDeployment",
+                effect=iam.Effect.DENY,
+                principals=[iam.AnyPrincipal()],
+                actions=["s3:PutObject*", "s3:ReplicateObject"],
+                resources=[snapshot_bucket.arn_for_objects("*")],
+                conditions={
+                    "ArnNotEquals": {
+                        "aws:PrincipalArn": snapshot_deployment.handler_role.role_arn
+                    }
+                },
+            )
         )
 
         # The build host architecture must match the synth-time architecture so a
@@ -173,8 +219,9 @@ class WAGenAIStack(Stack):
                 "source snapshot (latest base images and OS packages) and redeploys "
                 f"the {self.stack_name} stack"
             ),
+            # Grants read on the snapshot object of the dedicated bucket only
             source=codebuild.Source.s3(
-                bucket=source_snapshot.bucket, path=source_snapshot.s3_object_key
+                bucket=snapshot_bucket, path=snapshot_object_key
             ),
             environment=codebuild.BuildEnvironment(
                 build_image=build_image,
@@ -1759,6 +1806,7 @@ class WAGenAIStack(Stack):
                 build_architecture=architecture["build_architecture_argument"],
                 auto_cleanup=auto_cleanup,
                 deployment_stack_name=deployment_stack_name,
+                access_logs_bucket=access_logs_bucket,
             )
 
         # Output the frontend ALB DNS name
