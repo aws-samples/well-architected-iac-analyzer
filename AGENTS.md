@@ -50,8 +50,8 @@ top of `README.md` (above "Description") must stay in place.
 | Layer | Technology |
 |-------|-----------|
 | Infra-as-code | Python 3.11+ CDK v2 (`aws-cdk-lib==2.253.0`, `cdklabs.generative_ai_cdk_constructs==0.1.312`, `cdk-nag==2.38.2`), CDK CLI ≥ 2.1125.0 (cloud assembly schema 53), Docker or Finch for image assets |
-| Backend | Node ≥ 20.19 / 22.12 at runtime (Nest 12 packages are ESM-only and load via `require(esm)`; prod images use `public.ecr.aws/docker/library/node:alpine3.23`, the CFN deployer installs Node 24), NestJS 12 (`@nestjs/common`, `core`, `platform-express`, `platform-socket.io`, `websockets` 12.0.3, `@nestjs/config` 12.0.0, `@nestjs/throttler` 6.7.0; `@nestjs/cli` 11.0.21 / `schematics` 11.1.0 kept on 11 because schematics 12 requires TypeScript ≥ 6), `socket.io` 4.8.3, AWS SDK v3 `3.1000.0` (bedrock-runtime, bedrock-agent-runtime, dynamodb, s3, wellarchitected, lib-storage), `adm-zip` 0.6.1, `class-validator` 0.14.3, TypeScript 5.9.3 (CommonJS, ES2021, **lenient**: `strictNullChecks: false`, `noImplicitAny: false`) |
-| Frontend | React 19.2.3, Vite 8.0.16, TypeScript 5.9.3 (**strict**, `noUnusedLocals`/`noUnusedParameters` on), Cloudscape (`components` 3.0.1174, `chat-components` 1.0.89, `code-view` 3.0.94, `design-tokens` 3.0.68, `global-styles` 1.0.49, `collection-hooks`), `axios` 1.18.0, `socket.io-client` 4.8.3, `react-markdown` 10.1.0, `react-syntax-highlighter` 16.1.0, `react-rnd` 10.5.2 |
+| Backend | Node ≥ 20.19 / 22.12 at runtime (Nest 12 packages are ESM-only and load via `require(esm)`; prod images use `public.ecr.aws/docker/library/node:alpine3.23`, the CFN deployer installs Node 24), NestJS 12 (`@nestjs/common`, `core`, `platform-socket.io`, `websockets` 12.0.3, `platform-express` 12.3.2, `@nestjs/config` 12.0.0, `@nestjs/throttler` 6.7.0; `@nestjs/cli` 11.0.24 / `schematics` 11.1.0 kept on 11 because cli 12 depends on TypeScript ~6.0 and schematics 12 requires TypeScript ≥ 6; npm `overrides` in §10 #21), `socket.io` 4.8.3 (pinned exactly by `platform-socket.io` 12.0.3), AWS SDK v3 `3.1000.0` (bedrock-runtime, bedrock-agent-runtime, dynamodb, s3, wellarchitected, lib-storage), `adm-zip` 0.6.1, `class-validator` 0.14.3, TypeScript 5.9.3 (CommonJS, ES2021, **lenient**: `strictNullChecks: false`, `noImplicitAny: false`) |
+| Frontend | React 19.2.3, Vite 8.3.5, TypeScript 5.9.3 (**strict**, `noUnusedLocals`/`noUnusedParameters` on), Cloudscape (`components` 3.0.1174, `chat-components` 1.0.89, `code-view` 3.0.94, `design-tokens` 3.0.68, `global-styles` 1.0.49, `collection-hooks`), `axios` 1.20.0, `socket.io-client` 4.8.3 (`ws` override in §10 #21), `react-markdown` 10.1.0, `react-syntax-highlighter` 16.1.0, `react-rnd` 10.5.2 |
 | Containers | `node:alpine3.23` (backend, multi-stage), `nginx:stable-alpine-slim` (frontend, serves SPA + reverse proxy), both run as non-root. Prod Dockerfiles pull them from the Amazon ECR Public mirror of Docker Official Images (`public.ecr.aws/docker/library/…`, same digests as Docker Hub, no Docker Hub anonymous pull limits); dev Dockerfiles still use the Docker Hub names |
 | Lambdas | Python (latest runtime via `determine_latest_python_runtime`), `boto3==1.37.2` (migration, cleanup), `requests` (KB synchronizer) |
 | AI | Amazon Bedrock Converse API (Claude family), Bedrock Knowledge Base `RetrieveAndGenerate` with Titan Embed Text v2 (1024-dim), vector store = **S3 Vectors** (default) or OpenSearch Serverless |
@@ -845,6 +845,21 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
     exclusion or inclusion, re-check that. Glob patterns use minimatch `matchBase`: a slash-less pattern
     such as `assets` would also drop `frontend/src/assets`, which is why the README `assets/` folder is
     excluded only through the top-level `*`.
+21. **npm `overrides` hold patched transitive versions that upstream has not shipped yet.** JSON has
+    no comments, so the reasons live here. Re-check each one on every related bump and drop it once its
+    parent's own range picks up a fixed version (`npm audit --package-lock-only` before and after).
+    - Backend `"@nestjs/cli": { "glob": "14.0.7" }` (dev only): every `@nestjs/cli` 11.x pins `glob`
+      13.0.6 (GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c, and minimatch ≤ 11.0.7 GHSA-g3hv-75wg-m249 /
+      GHSA-c859-jr93-m5j4). The CLI only calls `glob.sync(pattern, { ignore, dot })` to copy
+      `compilerOptions.assets`, which glob 14 keeps. Drop it when moving to `@nestjs/cli` 12 (TypeScript 6).
+    - Frontend `"engine.io-client": { "ws": "8.23.1" }`: engine.io-client ≤ 6.6.8 declares `ws ~8.21.0`,
+      but GHSA-37g9-w4hg-h9qr is fixed only in ws ≥ 8.23.0 (no 8.21.x backport). Only the Node transport
+      loads `ws`; the browser bundle uses the native `WebSocket`, so this mainly keeps the audit clean.
+    - Backend `"diff": ">=8.0.3"` (pre-existing): lifts `ts-node` 10.9.2's `diff ^4` (dev only).
+    - Not an override, but related: backend `socket.io` stays on 4.8.3 because `@nestjs/platform-socket.io`
+      12.0.3 pins it exactly and its copy creates the server. The ws/engine.io fixes come from the lockfile
+      (`engine.io ~6.6.0` → 6.6.13, `socket.io-adapter ~2.5.2` → 2.5.9, both requiring `ws ^8.23.0`).
+      Bump `socket.io` together with the Nest packages (`platform-socket.io` ≥ 12.3.0 pins 4.8.4).
 
 ---
 

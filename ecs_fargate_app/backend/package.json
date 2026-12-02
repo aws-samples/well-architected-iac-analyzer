@@ -14,7 +14,7 @@
     "start:prod": "node dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "build:finch": "finch build -f ../finch/backend.Dockerfile .",
-    "start:finch": "finch run --rm -p 3000:3000 backend"
+    "start:finch": "finch run --rm -p 127.0.0.1:3000:3000 backend"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-agent-runtime": "3.1000.0",
@@ -40,15 +40,15 @@
     "uuid": "14.0.0"
   },
   "devDependencies": {
-    "@nestjs/cli": "11.0.21",
+    "@nestjs/cli": "11.0.24",
     "@nestjs/schematics": "11.1.0",
     "@types/adm-zip": "0.5.7",
     "@types/express": "5.0.6",
     "@types/multer": "2.0.0",
     "@types/node": "25.0.8",
     "@types/uuid": "9.0.8",
-    "@typescript-eslint/eslint-plugin": "8.53.0",
-    "@typescript-eslint/parser": "8.53.0",
+    "@typescript-eslint/eslint-plugin": "8.74.0",
+    "@typescript-eslint/parser": "8.74.0",
     "eslint": "9.39.2",
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-prettier": "5.5.5",
@@ -60,6 +60,9 @@
     "typescript": "5.9.3"
   },
   "overrides": {
-    "diff": ">=8.0.3"
+    "diff": ">=8.0.3",
+    "@nestjs/cli": {
+      "glob": "14.0.7"
+    }
   }
 }
