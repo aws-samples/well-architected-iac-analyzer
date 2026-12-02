@@ -292,9 +292,10 @@ class WAGenAIStack(Stack):
                             "commands": [
                                 "python3 -m venv .venv",
                                 ".venv/bin/pip install -r requirements.txt",
-                                # The job never bootstraps; the pinned aws-cdk-lib
-                                # dictates the minimum bootstrap version
-                                "npm install -g aws-cdk",
+                                # Latest CLI of major version 2. The job never
+                                # bootstraps; the pinned aws-cdk-lib dictates the
+                                # minimum bootstrap version
+                                "npm install -g aws-cdk@2",
                             ],
                         },
                         "build": {
