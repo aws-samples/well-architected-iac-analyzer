@@ -695,7 +695,7 @@ To change the setting later, deploy the solution again with the new value. Setti
 
 **Starting a refresh on demand**
 
-Only one refresh runs at a time. Use one of these options:
+Only one refresh runs at a time. If the schedule fires while another refresh is running, EventBridge retries the scheduled start at most twice within one hour and then skips that run until the next scheduled time. Use one of these options:
 1. **AWS console:** open the `ImageRefreshConsoleUrl` output of the `WA-IaC-Analyzer-{region}-GenAIStack` stack and choose **Start build**.
 2. **AWS CLI:** run the command from the `ImageRefreshStartCommand` stack output, for example:
    ```bash

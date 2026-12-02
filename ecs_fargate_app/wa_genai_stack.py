@@ -239,7 +239,16 @@ class WAGenAIStack(Stack):
                 "ImageRefreshScheduleRule",
                 description="Scheduled rebuild and redeployment of the WA IaC Analyzer container images",
                 schedule=events.Schedule.expression(schedule),
-                targets=[targets.CodeBuildProject(image_refresh_project)],
+                # Retry a failed StartBuild (e.g. throttled because a manual refresh is
+                # already running, concurrent_build_limit=1) only briefly instead of the
+                # default 24 hours, so a scheduled run cannot cause a late second rollout
+                targets=[
+                    targets.CodeBuildProject(
+                        image_refresh_project,
+                        retry_attempts=2,
+                        max_event_age=Duration.hours(1),
+                    )
+                ],
             )
 
         cdk.CfnOutput(
