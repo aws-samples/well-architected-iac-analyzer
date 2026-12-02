@@ -315,6 +315,8 @@ class WAGenAIStack(Stack):
             ),
             timeout=Duration.minutes(90),
             concurrent_build_limit=1,
+            # The build produces no test or coverage reports
+            grant_report_group_permissions=False,
         )
 
         # Only allow assuming this stack's CDK bootstrap roles (deploy, asset

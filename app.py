@@ -85,7 +85,7 @@ image_refresh_nagsuppression_checks = [
     },
     {
         "rule": "AwsSolutions-IAM5",
-        "reason": "Wildcards are used only where the resource name is not known at synth time: the project's own CloudWatch log streams and report groups (CodeBuild construct defaults) and the read-only s3:GetObject*/s3:GetBucket*/s3:List* actions that CodeBuild needs to download its source snapshot object from the dedicated, write-protected snapshot bucket of this stack.",
+        "reason": "Wildcards are used only where the resource name is not known at synth time: the log streams of the project's own CloudWatch log group (CodeBuild construct default) and the read-only s3:GetObject*/s3:GetBucket*/s3:List* actions that CodeBuild needs to download its source snapshot object from the dedicated, write-protected snapshot bucket of this stack.",
     },
 ]
 
