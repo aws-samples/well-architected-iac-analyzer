@@ -50,9 +50,9 @@ top of `README.md` (above "Description") must stay in place.
 | Layer | Technology |
 |-------|-----------|
 | Infra-as-code | Python 3.11+ CDK v2 (`aws-cdk-lib==2.253.0`, `cdklabs.generative_ai_cdk_constructs==0.1.312`, `cdk-nag`), CDK CLI ≥ 2.x, Docker or Finch for image assets |
-| Backend | Node ≥ 20.19 / 22.12 at runtime (Nest 12 packages are ESM-only and load via `require(esm)`; images use `node:alpine3.23`, the CFN deployer installs Node 24), NestJS 12 (`@nestjs/common`, `core`, `platform-express`, `platform-socket.io`, `websockets` 12.0.3, `@nestjs/config` 12.0.0, `@nestjs/throttler` 6.7.0; `@nestjs/cli` 11.0.21 / `schematics` 11.1.0 kept on 11 because schematics 12 requires TypeScript ≥ 6), `socket.io` 4.8.3, AWS SDK v3 `3.1000.0` (bedrock-runtime, bedrock-agent-runtime, dynamodb, s3, wellarchitected, lib-storage), `adm-zip` 0.6.1, `class-validator` 0.14.3, TypeScript 5.9.3 (CommonJS, ES2021, **lenient**: `strictNullChecks: false`, `noImplicitAny: false`) |
+| Backend | Node ≥ 20.19 / 22.12 at runtime (Nest 12 packages are ESM-only and load via `require(esm)`; prod images use `public.ecr.aws/docker/library/node:alpine3.23`, the CFN deployer installs Node 24), NestJS 12 (`@nestjs/common`, `core`, `platform-express`, `platform-socket.io`, `websockets` 12.0.3, `@nestjs/config` 12.0.0, `@nestjs/throttler` 6.7.0; `@nestjs/cli` 11.0.21 / `schematics` 11.1.0 kept on 11 because schematics 12 requires TypeScript ≥ 6), `socket.io` 4.8.3, AWS SDK v3 `3.1000.0` (bedrock-runtime, bedrock-agent-runtime, dynamodb, s3, wellarchitected, lib-storage), `adm-zip` 0.6.1, `class-validator` 0.14.3, TypeScript 5.9.3 (CommonJS, ES2021, **lenient**: `strictNullChecks: false`, `noImplicitAny: false`) |
 | Frontend | React 19.2.3, Vite 8.0.16, TypeScript 5.9.3 (**strict**, `noUnusedLocals`/`noUnusedParameters` on), Cloudscape (`components` 3.0.1174, `chat-components` 1.0.89, `code-view` 3.0.94, `design-tokens` 3.0.68, `global-styles` 1.0.49, `collection-hooks`), `axios` 1.18.0, `socket.io-client` 4.8.3, `react-markdown` 10.1.0, `react-syntax-highlighter` 16.1.0, `react-rnd` 10.5.2 |
-| Containers | `node:alpine3.23` (backend, multi-stage), `nginx:stable-alpine-slim` (frontend, serves SPA + reverse proxy), both run as non-root |
+| Containers | `node:alpine3.23` (backend, multi-stage), `nginx:stable-alpine-slim` (frontend, serves SPA + reverse proxy), both run as non-root. Prod Dockerfiles pull them from the Amazon ECR Public mirror of Docker Official Images (`public.ecr.aws/docker/library/…`, same digests as Docker Hub, no Docker Hub anonymous pull limits); dev Dockerfiles still use the Docker Hub names |
 | Lambdas | Python (latest runtime via `determine_latest_python_runtime`), `boto3==1.37.2` (migration, cleanup), `requests` (KB synchronizer) |
 | AI | Amazon Bedrock Converse API (Claude family), Bedrock Knowledge Base `RetrieveAndGenerate` with Titan Embed Text v2 (1024-dim), vector store = **S3 Vectors** (default) or OpenSearch Serverless |
 | Data | DynamoDB (`AnalysisMetadataTable`, `LensMetadataTable`), S3 (analysis storage, WA docs/KB source, access logs), SSM Parameter Store (custom lenses) |
@@ -112,9 +112,9 @@ well-architected-iac-analyzer/
 └── ecs_fargate_app/                            ← Everything deployed by the CDK stack.
     ├── wa_genai_stack.py                       ← THE main CDK stack (WAGenAIStack): config.ini parsing, auth actions (new/existing Cognito, OIDC), S3/DynamoDB, KB (2 variants), test workload CR, custom-lenses SSM param, KB synchronizer Lambda + weekly rule + deploy-time trigger, Docker image assets, task role IAM, VPC/ECS/Cloud Map, ALB-fronted frontend service, backend service, migration Lambda + trigger, optional stack-cleanup Lambda/rule, optional image refresh (source snapshot asset, CodeBuild project, weekly EventBridge rule), CfnOutputs.
     ├── finch/                                  ← Container build + nginx config (used by both Docker and Finch).
-    │   ├── backend.Dockerfile                  ← Prod backend: multi-stage node:alpine3.23, `npm ci` → `nest build` → prod deps only, non-root `node`, HEALTHCHECK :3000, `node dist/main`.
+    │   ├── backend.Dockerfile                  ← Prod backend: multi-stage public.ecr.aws/docker/library/node:alpine3.23 (ECR Public mirror), `npm ci` → `nest build` → prod deps only, non-root `node`, HEALTHCHECK :3000, `node dist/main`.
     │   ├── backend.dev.Dockerfile              ← Dev backend: full deps + global @nestjs/cli, `npm run start:dev` (watch); src mounted by compose.
-    │   ├── frontend.Dockerfile                 ← Prod frontend: build with Vite, serve from nginx:stable-alpine-slim as non-root on :8080; copies nginx.main.conf + nginx.conf.
+    │   ├── frontend.Dockerfile                 ← Prod frontend: build with Vite (public.ecr.aws/docker/library/node:alpine3.23), serve from public.ecr.aws/docker/library/nginx:stable-alpine-slim as non-root on :8080; copies nginx.main.conf + nginx.conf.
     │   ├── frontend.dev.Dockerfile             ← Dev frontend: Vite dev server on :8080 (`--host 0.0.0.0`), symlinks /app/public/public.
     │   ├── nginx.conf                          ← Server block: SPA fallback, 100 MB body limit, 1 h proxy timeouts, `/socket.io/` WS proxy (websocket-only upgrade), `/api/(.*)` → `http://backend.internal:3000/$1` (strips /api), `/health` → 200. Uses VPC resolver 169.254.169.253.
     │   └── nginx.main.conf                     ← Main nginx.conf for non-root execution (pid/temp paths under /tmp).
@@ -790,7 +790,9 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
     `cdk deploy` use local code.
 15. **Image platform follows the build host**: building the stack on Apple Silicon produces arm64
     images and an ARM64 Fargate runtime platform; dev Dockerfiles default `PLATFORM=arm64`, prod
-    Dockerfiles default `amd64` (CDK passes the correct build arg).
+    Dockerfiles default `amd64` (CDK passes the correct build arg). Prod Dockerfiles take their base
+    images from the ECR Public mirror (`public.ecr.aws/docker/library/…`), dev Dockerfiles from Docker Hub;
+    keep the tags of both in sync.
 16. The KB synchronizer re-runs on **every** `cdk deploy` (timestamped custom resource) and can take
     several minutes; results appear asynchronously (`InvocationType: Event`). This includes every image
     refresh run. Every synth also generates a new `random_id` (`uuid4`) for the `TestWorkload` custom

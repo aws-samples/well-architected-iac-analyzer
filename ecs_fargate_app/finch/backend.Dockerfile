@@ -5,8 +5,9 @@ ARG PLATFORM="amd64"
 # deployment while allowing override for local development on different architectures.
 # dockerfile-source-not-pinned: Using version tag (alpine3.23) for maintainability. SHA256 pinning would require
 # manual updates for every security patch, which is impractical for this sample project.
+# Base image from the Amazon ECR Public mirror of Docker Official Images (same image as Docker Hub, avoids its anonymous pull rate limits)
 # nosemgrep: dockerfile-source-not-pinned, avoid-platform-with-from
-FROM --platform=linux/${PLATFORM} node:alpine3.23 AS build
+FROM --platform=linux/${PLATFORM} public.ecr.aws/docker/library/node:alpine3.23 AS build
 
 WORKDIR /app
 
@@ -28,8 +29,9 @@ RUN npm run build
 # deployment while allowing override for local development on different architectures.
 # dockerfile-source-not-pinned: Using version tag (alpine3.23) for maintainability. SHA256 pinning would require
 # manual updates for every security patch, which is impractical for this sample project.
+# Base image from the Amazon ECR Public mirror of Docker Official Images (same image as Docker Hub, avoids its anonymous pull rate limits)
 # nosemgrep: dockerfile-source-not-pinned, avoid-platform-with-from
-FROM --platform=linux/${PLATFORM} node:alpine3.23
+FROM --platform=linux/${PLATFORM} public.ecr.aws/docker/library/node:alpine3.23
 
 WORKDIR /app
 
