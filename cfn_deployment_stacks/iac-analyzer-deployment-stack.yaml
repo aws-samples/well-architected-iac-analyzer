@@ -27,6 +27,20 @@ Parameters:
     AllowedValues: ['opensearch_serverless', 's3_vectors']
     Description: 'Vector store type for the Bedrock Knowledge Base. s3_vectors (default) uses Amazon S3 Vectors (Cost-effective option with sub-second query performance). opensearch_serverless uses Amazon OpenSearch Serverless (High performance with millisecond latency).'
 
+  # Container Image Refresh Settings
+  ScheduledImageRefresh:
+    Type: String
+    Default: 'disabled'
+    AllowedValues: ['disabled', 'manual', 'weekly']
+    Description: 'Rebuild the container images (latest base image and OS patches, same deployed code) with AWS CodeBuild: disabled (default), manual (on demand) or weekly. ECS replaces the tasks, interrupting running analyses.'
+
+  ImageRefreshSchedule:
+    Type: String
+    Default: 'cron(0 4 ? * SUN *)'
+    AllowedPattern: '^(cron|rate)\([0-9A-Za-z ,*?/#-]+\)$'
+    ConstraintDescription: 'Must be a cron() or rate() expression'
+    Description: 'EventBridge schedule (UTC) of the weekly image refresh. Default: Sundays 04:00 UTC.'
+
   # Authentication Settings
   Authentication:
     Type: String
@@ -129,6 +143,12 @@ Metadata:
           - VectorStoreType
       -
         Label:
+          default: "Container Image Refresh Settings (Optional)"
+        Parameters:
+          - ScheduledImageRefresh
+          - ImageRefreshSchedule
+      -
+        Label:
           default: "Authentication Settings (Optional)"
         Parameters:
           - Authentication
@@ -160,7 +180,6 @@ Metadata:
           - OidcUserInfoEndpoint
           - OidcLogoutUrl
     ParameterLabels:
-      # Global Settings
       PublicLoadBalancer:
         default: "Deploy with internet-facing Application Load Balancer?"
       ModelId:
@@ -169,8 +188,11 @@ Metadata:
         default: "Analysis Batch Size"
       VectorStoreType:
         default: "Knowledge Base Vector Store Type"
+      ScheduledImageRefresh:
+        default: "Scheduled Container Image Refresh"
+      ImageRefreshSchedule:
+        default: "Image Refresh Schedule (UTC)"
 
-      # Authentication Settings
       Authentication:
         default: "Enable Authentication"
       AuthType:
@@ -178,7 +200,6 @@ Metadata:
       CertificateArn:
         default: "SSL Certificate ARN"
 
-      # New Cognito Settings
       CognitoDomainPrefix:
         default: "Cognito Domain Prefix"
       CallbackUrls:
@@ -186,7 +207,6 @@ Metadata:
       LogoutUrl:
         default: "Logout Redirect URL"
 
-      # Existing Cognito Settings
       ExistingUserPoolArn:
         default: "Existing Cognito User Pool ARN"
       ExistingUserPoolClientId:
@@ -196,7 +216,6 @@ Metadata:
       ExistingCognitoLogoutUrl:
         default: "Existing Cognito Logout URL"
 
-      # OIDC Settings
       OidcIssuer:
         default: "OIDC Issuer URL"
       OidcClientId:
@@ -277,7 +296,6 @@ Rules:
         AssertDescription: "When Authentication is enabled, Auth Type must be one of: new-cognito, existing-cognito, oidc"
 
 Resources:
-  # CloudWatch Log Group with retention
   # checkov:skip=CKV_AWS_158: This is a temporary deployment environment. Logs contain only package installation and CDK build/deployment process information with no sensitive data. CloudWatch Logs are encrypted by default using AWS-managed server-side encryption with 256-bit AES-GCM.
   DeploymentLogGroup:
     Type: AWS::Logs::LogGroup
@@ -300,7 +318,6 @@ Resources:
           - !Select [0, !Split ['-', !Select [2, !Split ['/', !Ref 'AWS::StackId']]]]
       RetentionInDays: 90
 
-  # VPC Flow Logs Log Group
   # checkov:skip=CKV_AWS_158: This is a temporary deployment environment for VPC flow logs. Logs contain only network flow metadata with no sensitive data. CloudWatch Logs are encrypted by default using AWS-managed server-side encryption with 256-bit AES-GCM.
   VPCFlowLogsLogGroup:
     Type: AWS::Logs::LogGroup
@@ -317,7 +334,6 @@ Resources:
       LogGroupName: !Sub '${AWS::StackName}-vpc-flow-logs'
       RetentionInDays: 30
 
-  # IAM Role for VPC Flow Logs
   VPCFlowLogsRole:
     Type: AWS::IAM::Role
     Properties:
@@ -355,7 +371,6 @@ Resources:
         - Key: Name
           Value: !Sub '${AWS::StackName}-VPC'
 
-  # VPC Flow Log
   VPCFlowLog:
     Type: AWS::EC2::FlowLog
     Properties:
@@ -473,7 +488,6 @@ Resources:
         - Key: Name
           Value: !Sub '${AWS::StackName}-EC2-ENI'
 
-  # Elastic IP for EC2 instance
   EC2ElasticIP:
     Type: AWS::EC2::EIP
     DependsOn: IGWAttachment
@@ -489,7 +503,6 @@ Resources:
       AllocationId: !GetAtt EC2ElasticIP.AllocationId
       NetworkInterfaceId: !Ref EC2NetworkInterface
 
-  # IAM Role for EC2 Instance
   EC2Role:
     Type: 'AWS::IAM::Role'
     Properties:
@@ -514,7 +527,6 @@ Resources:
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
-          # CDK Bootstrap CloudFormation permissions
           - Sid: 'CDKBootstrapCloudFormation'
             Effect: 'Allow'
             Action:
@@ -533,7 +545,6 @@ Resources:
             Resource:
               - !Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/CDKToolkit/*'
               - !Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/WA-IaC-Analyzer-*'
-          # CDK Bootstrap IAM permissions
           - Sid: 'CDKBootstrapIAM'
             Effect: 'Allow'
             Action:
@@ -556,7 +567,6 @@ Resources:
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-image-publishing-role-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-lookup-role-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-cfn-exec-role-${AWS::AccountId}-${AWS::Region}'
-          # CDK Bootstrap S3 permissions
           - Sid: 'CDKBootstrapS3'
             Effect: 'Allow'
             Action:
@@ -599,7 +609,6 @@ Resources:
               - 'ecr:UntagResource'
               - 'ecr:ListTagsForResource'
             Resource: !Sub 'arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/cdk-*-container-assets-${AWS::AccountId}-${AWS::Region}'
-          # CDK Bootstrap SSM permissions
           - Sid: 'CDKBootstrapSSM'
             Effect: 'Allow'
             Action:
@@ -608,7 +617,6 @@ Resources:
               - 'ssm:GetParameters'
               - 'ssm:DeleteParameter'
             Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/cdk-bootstrap/*'
-          # CDK Role assumption permissions
           - Sid: 'AssumeCDKRoles'
             Effect: 'Allow'
             Action: 'sts:AssumeRole'
@@ -617,7 +625,6 @@ Resources:
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-file-publishing-role-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-image-publishing-role-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-lookup-role-${AWS::AccountId}-${AWS::Region}'
-          # EventBridge permissions for cleanup
           - Sid: "AllowPutEvent"
             Effect: "Allow"
             Action: "events:PutEvents"
@@ -636,7 +643,6 @@ Resources:
       Roles:
         - !Ref EC2Role
 
-  # CloudWatch Logs Policy for the new log group
   EC2CloudWatchLogsPolicy:
     Type: 'AWS::IAM::Policy'
     Properties:
@@ -655,7 +661,6 @@ Resources:
       Roles:
         - !Ref EC2Role
 
-  # EC2 Instance with cfn-init metadata
   EC2Instance:
     Type: 'AWS::EC2::Instance'
     DependsOn: EC2EIPAssociation
@@ -685,7 +690,6 @@ Resources:
               content: "Well-Architected IaC Analyzer deployment log\n"
               mode: "000666"
 
-        # Ensure network connectivity is established
         02_ensure_connectivity:
           files:
             /usr/local/bin/wait-for-network.sh:
@@ -727,7 +731,6 @@ Resources:
                 echo "Repository refresh completed with status $RESULT" >> /var/log/user-data.log
                 exit 0  # Continue even if this fails
 
-        # Install required packages
         03_install_packages:
           files:
             /usr/local/bin/install-packages.sh:
@@ -834,7 +837,6 @@ Resources:
                 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
                 echo "CloudWatch Agent configured and started" >> /var/log/user-data.log
 
-        # Configure services
         05_configure_services:
           commands:
             01_enable_docker:
@@ -869,7 +871,6 @@ Resources:
                 # Verify CDK works
                 echo "CDK version: $(/usr/local/bin/cdk --version)" >> /var/log/user-data.log 2>&1
 
-        # Deploy analyzer
         06_deploy_analyzer:
           files:
             /home/ec2-user/update-config.sh:
@@ -886,6 +887,10 @@ Resources:
 
                 # Update vector store type
                 sed -i "s/^vector_store_type = .*$/vector_store_type = ${VectorStoreType}/" $CONFIG_FILE
+
+                # Update scheduled image refresh settings
+                sed -i "s/^scheduled_image_refresh = .*$/scheduled_image_refresh = ${ScheduledImageRefresh}/" $CONFIG_FILE
+                sed -i "s|^image_refresh_schedule = .*$|image_refresh_schedule = ${ImageRefreshSchedule}|" $CONFIG_FILE
 
                 # Update authentication settings - handle "False (Not Recommended)" case
                 if [ "${Authentication}" == "False (Not Recommended)" ]; then

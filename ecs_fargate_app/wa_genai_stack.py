@@ -3,6 +3,7 @@
 import configparser
 import os
 import platform
+import re
 import time
 import uuid
 
@@ -11,6 +12,7 @@ import aws_cdk.aws_servicediscovery as servicediscovery
 from aws_cdk import Duration, RemovalPolicy, Stack
 from aws_cdk import aws_bedrock as aws_bedrock
 from aws_cdk import aws_certificatemanager as aws_certificatemanager
+from aws_cdk import aws_codebuild as codebuild
 from aws_cdk import aws_cognito as aws_cognito
 from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_ec2 as ec2
@@ -22,6 +24,7 @@ from aws_cdk import aws_events as events
 from aws_cdk import aws_events_targets as targets
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
+from aws_cdk import aws_logs as logs
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_s3_deployment as s3deploy
 from aws_cdk import aws_s3vectors as s3vectors
@@ -32,8 +35,359 @@ from aws_cdk.aws_ecr_assets import DockerImageAsset, Platform
 from cdklabs.generative_ai_cdk_constructs import bedrock
 from constructs import Construct
 
+# Root of the CDK app (the directory that contains app.py, cdk.json and config.ini)
+CDK_APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Allowed values of the "scheduled_image_refresh" config.ini setting
+IMAGE_REFRESH_MODES = ("disabled", "manual", "weekly")
+DEFAULT_IMAGE_REFRESH_SCHEDULE = "cron(0 4 ? * SUN *)"
+# EventBridge cron()/rate() expression with the characters those expressions use.
+# Same pattern as deploy-wa-analyzer.sh and the CloudFormation deployment stack.
+IMAGE_REFRESH_SCHEDULE_PATTERN = r"^(cron|rate)\([0-9A-Za-z ,*?/#-]+\)$"
+
+
+def image_refresh_schedule_error(schedule: str):
+    """
+    Return why an EventBridge schedule expression would be rejected at deploy
+    time, or None if it is valid. Checks the structure on top of the character
+    pattern: cron() needs exactly 6 fields with "?" as exactly one of
+    day-of-month/day-of-week, rate() needs a positive integer and a unit that is
+    singular only for 1.
+    """
+    if not re.fullmatch(IMAGE_REFRESH_SCHEDULE_PATTERN, schedule):
+        return "it must be an EventBridge cron(...) or rate(...) expression"
+    body = schedule[len("cron(") : -1]
+    if schedule.startswith("cron("):
+        fields = body.split()
+        if len(fields) != 6:
+            return (
+                "cron() needs exactly 6 fields (minutes hours day-of-month month "
+                f"day-of-week year), found {len(fields)}"
+            )
+        # Exactly one day field is "?" and there is no other "?" anywhere
+        if [fields[2], fields[4]].count("?") != 1 or schedule.count("?") != 1:
+            return (
+                "cron() needs '?' as exactly one of the day-of-month (3rd) and "
+                "day-of-week (5th) fields, and nowhere else"
+            )
+        return None
+    match = re.fullmatch(r"([1-9][0-9]*) (minute|minutes|hour|hours|day|days)", body)
+    if not match:
+        return (
+            "rate() must be rate(<positive integer> <minute|minutes|hour|hours|day|days>)"
+        )
+    if (int(match.group(1)) == 1) == match.group(2).endswith("s"):
+        return "rate() uses a singular unit (minute, hour, day) for 1 and a plural unit otherwise"
+    return None
+
+# Glob patterns (evaluated in order, the last matching pattern wins) that select
+# the files of the source snapshot used by the image refresh CodeBuild project.
+# It is an allowlist: everything is excluded first (including dotfiles such as
+# .env, .git or .venv, which "*" does not match), then only what `cdk deploy`
+# needs is re-included, and finally local build output, caches and secrets are
+# excluded again inside the re-included tree. Dotfiles under ecs_fargate_app/
+# stay excluded as well; add an explicit "!" pattern if one is ever needed.
+# Everything a synth/deploy creates (.venv, cdk.out, __pycache__) is excluded,
+# so a synth from inside the extracted snapshot produces the same snapshot hash.
+# Untracked files under ecs_fargate_app/ are included (except the patterns below),
+# so secrets must never be stored there.
+IMAGE_REFRESH_SNAPSHOT_PATTERNS = [
+    "*",
+    ".*",
+    "!app.py",
+    "!cdk.json",
+    "!config.ini",
+    "!requirements.txt",
+    "!ecs_fargate_app",
+    "!ecs_fargate_app/**",
+    "node_modules",
+    "dist",
+    "npm-cache",
+    "cdk.out",
+    "__pycache__",
+    "*.pyc",
+    "*.log",
+    ".env",
+    ".env.*",
+    ".finch",
+    ".vscode",
+    ".DS_Store",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+]
+
 
 class WAGenAIStack(Stack):
+
+    def parse_image_refresh_config(self, config: configparser.ConfigParser):
+        """
+        Read and validate the scheduled image refresh settings. Missing or empty
+        keys fall back to the defaults so older config.ini files keep working.
+        Returns: tuple of (mode, schedule_expression)
+        """
+        mode = (
+            config.get("settings", "scheduled_image_refresh", fallback="").strip().lower()
+            or "disabled"
+        )
+        if mode not in IMAGE_REFRESH_MODES:
+            raise ValueError(
+                f"Invalid scheduled_image_refresh value '{mode}' in config.ini. "
+                f"Must be one of: {', '.join(IMAGE_REFRESH_MODES)}"
+            )
+
+        schedule = (
+            config.get("settings", "image_refresh_schedule", fallback="").strip()
+            or DEFAULT_IMAGE_REFRESH_SCHEDULE
+        )
+        schedule_error = image_refresh_schedule_error(schedule)
+        if schedule_error:
+            raise ValueError(
+                f"Invalid image_refresh_schedule value '{schedule}' in config.ini: "
+                f"{schedule_error}. Examples: '{DEFAULT_IMAGE_REFRESH_SCHEDULE}', "
+                "'rate(7 days)'"
+            )
+
+        return mode, schedule
+
+    def create_image_refresh_resources(
+        self,
+        mode: str,
+        schedule: str,
+        build_architecture: str,
+        auto_cleanup: bool,
+        deployment_stack_name: str,
+        access_logs_bucket: s3.IBucket,
+    ):
+        """
+        Create the opt-in resources that rebuild the container images (fresh base
+        images and OS packages) from the deployed source and redeploy this stack:
+        a write-protected copy of the source snapshot, a CodeBuild project and, for
+        "weekly", an EventBridge schedule. Code is never pulled from GitHub: the job
+        redeploys exactly the source and config.ini of the last deployment.
+        """
+        # Dedicated bucket for the source snapshot. The CDK assets bucket is shared
+        # and writable by the file publishing role, so CodeBuild must not build from
+        # it: whoever replaces the snapshot would run code with deploy permissions.
+        snapshot_bucket = s3.Bucket(
+            self,
+            "ImageRefreshSourceBucket",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+            enforce_ssl=True,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            server_access_logs_bucket=access_logs_bucket,
+            server_access_logs_prefix="image-refresh-source-logs/",
+        )
+
+        # Copy the snapshot of the CDK app (source + config.ini) that is being
+        # deployed into that bucket, as a zip (extract=False, prune keeps only the
+        # current snapshot). The distinct memory limit gives this deployment its own
+        # handler function and role (BucketDeployment shares one singleton handler per
+        # memory/storage/VPC setting), so the write exception below only covers it.
+        snapshot_deployment = s3deploy.BucketDeployment(
+            self,
+            "ImageRefreshSourceSnapshot",
+            sources=[
+                s3deploy.Source.asset(
+                    CDK_APP_ROOT,
+                    exclude=IMAGE_REFRESH_SNAPSHOT_PATTERNS,
+                    ignore_mode=cdk.IgnoreMode.GLOB,
+                )
+            ],
+            destination_bucket=snapshot_bucket,
+            extract=False,
+            prune=True,
+            memory_limit=256,
+        )
+        snapshot_object_key = cdk.Fn.select(0, snapshot_deployment.object_keys)
+
+        # Only the snapshot copy handler may create, replace or modify objects.
+        # Deletes (auto-delete on stack removal, prune) and bucket policy updates
+        # (auto-delete) are not restricted here.
+        snapshot_bucket.add_to_resource_policy(
+            iam.PolicyStatement(
+                sid="DenyObjectWritesExceptSnapshotDeployment",
+                effect=iam.Effect.DENY,
+                principals=[iam.AnyPrincipal()],
+                actions=["s3:PutObject*", "s3:ReplicateObject"],
+                resources=[snapshot_bucket.arn_for_objects("*")],
+                conditions={
+                    "ArnNotEquals": {
+                        "aws:PrincipalArn": snapshot_deployment.handler_role.role_arn
+                    }
+                },
+            )
+        )
+
+        # The build host architecture must match the synth-time architecture so a
+        # refresh never changes the image platform or the Fargate CPU architecture
+        if build_architecture == "arm64":
+            build_image = codebuild.LinuxArmBuildImage.AMAZON_LINUX_2023_STANDARD_3_0
+        else:
+            build_image = codebuild.LinuxBuildImage.AMAZON_LINUX_2023_5
+
+        # Reproduce the synth-time environment of the original deployment
+        environment_variables = {
+            "STACK_NAME": codebuild.BuildEnvironmentVariable(value=self.stack_name),
+            "CDK_DOCKER": codebuild.BuildEnvironmentVariable(value="docker"),
+            "AWS_ECR_IGNORE_CREDS_STORAGE": codebuild.BuildEnvironmentVariable(
+                value="true"
+            ),
+            "DOCKER_BUILDKIT": codebuild.BuildEnvironmentVariable(value="1"),
+            # Keep the stack cleanup resources if they were deployed
+            "AUTO_CLEANUP": codebuild.BuildEnvironmentVariable(
+                value="true" if auto_cleanup else "false"
+            ),
+        }
+        # Only set when it was set at synth time (it is also part of the stack name)
+        synth_region = os.environ.get("CDK_DEPLOY_REGION", "")
+        if synth_region:
+            environment_variables["CDK_DEPLOY_REGION"] = (
+                codebuild.BuildEnvironmentVariable(value=synth_region)
+            )
+        if deployment_stack_name:
+            environment_variables["DEPLOYMENT_STACK_NAME"] = (
+                codebuild.BuildEnvironmentVariable(value=deployment_stack_name)
+            )
+
+        image_refresh_project_name = f"{self.stack_name}-ImageRefresh"
+
+        # Stack-managed build log group, so the logs are removed with the feature or
+        # the stack. It uses the CodeBuild default name because the project always
+        # grants itself access to /aws/codebuild/<project-name>.
+        image_refresh_log_group = logs.LogGroup(
+            self,
+            "ImageRefreshLogGroup",
+            log_group_name=f"/aws/codebuild/{image_refresh_project_name}",
+            retention=logs.RetentionDays.THREE_MONTHS,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+
+        image_refresh_project = self.image_refresh_project = codebuild.Project(
+            self,
+            "ImageRefreshProject",
+            project_name=image_refresh_project_name,
+            description=(
+                "Rebuilds the WA IaC Analyzer container images from the deployed "
+                "source snapshot (latest base images and OS packages) and redeploys "
+                f"the {self.stack_name} stack"
+            ),
+            # Grants read on the snapshot object of the dedicated bucket only
+            source=codebuild.Source.s3(
+                bucket=snapshot_bucket, path=snapshot_object_key
+            ),
+            environment=codebuild.BuildEnvironment(
+                build_image=build_image,
+                compute_type=codebuild.ComputeType.MEDIUM,
+                # Required to build container images with Docker
+                privileged=True,
+                environment_variables=environment_variables,
+            ),
+            # All values are passed as environment variables and quoted in the
+            # commands, nothing is interpolated into the shell lines at synth time
+            build_spec=codebuild.BuildSpec.from_object(
+                {
+                    "version": "0.2",
+                    "env": {"shell": "bash"},
+                    "phases": {
+                        "install": {
+                            "runtime-versions": {"python": "3.12", "nodejs": "22"},
+                            "commands": [
+                                "python3 -m venv .venv",
+                                ".venv/bin/pip install -r requirements.txt",
+                                # Latest CLI of major version 2. The job never
+                                # bootstraps; the pinned aws-cdk-lib dictates the
+                                # minimum bootstrap version
+                                "npm install -g aws-cdk@2",
+                            ],
+                        },
+                        "build": {
+                            "commands": [
+                                "source .venv/bin/activate",
+                                'IMAGE_REFRESH_TOKEN="$(date -u +%Y%m%dT%H%M%SZ)-${CODEBUILD_BUILD_NUMBER}"',
+                                'echo "Refreshing container images of stack ${STACK_NAME} (image_refresh_token=${IMAGE_REFRESH_TOKEN})"',
+                                'cdk deploy "${STACK_NAME}" --require-approval never -c "image_refresh_token=${IMAGE_REFRESH_TOKEN}"',
+                            ],
+                        },
+                    },
+                }
+            ),
+            logging=codebuild.LoggingOptions(
+                cloud_watch=codebuild.CloudWatchLoggingOptions(
+                    log_group=image_refresh_log_group
+                )
+            ),
+            timeout=Duration.minutes(90),
+            concurrent_build_limit=1,
+            # The build produces no test or coverage reports
+            grant_report_group_permissions=False,
+        )
+
+        # Only allow assuming this stack's CDK bootstrap roles (deploy, asset
+        # publishing, lookup); CloudFormation applies the changes with the bootstrap
+        # execution role. No bootstrap or other direct permissions are granted.
+        # The synthesizer resolves the qualifier from the
+        # "@aws-cdk/core:bootstrapQualifier" context or the default qualifier.
+        bootstrap_qualifier = (
+            self.synthesizer.bootstrap_qualifier
+            or self.node.try_get_context("@aws-cdk/core:bootstrapQualifier")
+            or cdk.DefaultStackSynthesizer.DEFAULT_QUALIFIER
+        )
+        image_refresh_project.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["sts:AssumeRole"],
+                resources=[
+                    f"arn:{self.partition}:iam::{self.account}:role/cdk-{bootstrap_qualifier}-{role}-role-{self.account}-{self.region}"
+                    for role in [
+                        "deploy",
+                        "file-publishing",
+                        "image-publishing",
+                        "lookup",
+                    ]
+                ],
+            )
+        )
+
+        if mode == "weekly":
+            events.Rule(
+                self,
+                "ImageRefreshScheduleRule",
+                description="Scheduled rebuild and redeployment of the WA IaC Analyzer container images",
+                schedule=events.Schedule.expression(schedule),
+                # Retry a failed StartBuild (e.g. throttled because a manual refresh is
+                # already running, concurrent_build_limit=1) only briefly instead of the
+                # default 24 hours, so a scheduled run cannot cause a late second rollout
+                targets=[
+                    targets.CodeBuildProject(
+                        image_refresh_project,
+                        retry_attempts=2,
+                        max_event_age=Duration.hours(1),
+                    )
+                ],
+            )
+
+        cdk.CfnOutput(
+            self,
+            "ImageRefreshProjectName",
+            value=image_refresh_project.project_name,
+            description="CodeBuild project that rebuilds the container images and redeploys this stack",
+        )
+
+        cdk.CfnOutput(
+            self,
+            "ImageRefreshStartCommand",
+            value=f"aws codebuild start-build --project-name {image_refresh_project.project_name} --region {self.region}",
+            description="AWS CLI command to start an image refresh on demand",
+        )
+
+        cdk.CfnOutput(
+            self,
+            "ImageRefreshConsoleUrl",
+            value=f"https://{self.region}.console.aws.amazon.com/codesuite/codebuild/{self.account}/projects/{image_refresh_project.project_name}/history?region={self.region}",
+            description="AWS console page of the image refresh CodeBuild project (build history and Start build)",
+        )
 
     def parse_auth_config(self, config: configparser.ConfigParser):
         auth_config = {
@@ -564,6 +918,10 @@ class WAGenAIStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwarg) -> None:
         super().__init__(scope, construct_id, **kwarg)
 
+        # Set by create_image_refresh_resources() when scheduled_image_refresh is enabled
+        # (app.py uses it to scope the related cdk_nag suppressions)
+        self.image_refresh_project = None
+
         # Read config.ini
         config = configparser.ConfigParser()
         config.read("config.ini")
@@ -583,6 +941,19 @@ class WAGenAIStack(Stack):
 
         # Parse authentication config
         auth_config = self.parse_auth_config(config)
+
+        # Parse scheduled image refresh config (disabled by default)
+        image_refresh_mode, image_refresh_schedule = self.parse_image_refresh_config(
+            config
+        )
+
+        # Optional CDK context (-c image_refresh_token=<unique value>). When set, the
+        # container images are rebuilt without the local build cache even if their
+        # source did not change, so they pick up the latest base images and OS
+        # packages. When absent, the image asset hashes are unchanged.
+        image_refresh_token = str(
+            self.node.try_get_context("image_refresh_token") or ""
+        ).strip()
 
         # Create sign out URL based on auth type
         sign_out_url = ""
@@ -898,6 +1269,14 @@ class WAGenAIStack(Stack):
             targets=[targets.LambdaFunction(kb_lambda_synchronizer)],
         )
 
+        # A refresh token changes the image asset hashes (new ECR image tags, hence
+        # new task definitions) and disables the local Docker layer cache so that
+        # `apk upgrade` and the npm installs run again. None means "not set".
+        image_refresh_options = {
+            "extra_hash": image_refresh_token or None,
+            "cache_disabled": True if image_refresh_token else None,
+        }
+
         frontend_image = DockerImageAsset(
             self,
             "FrontendImage",
@@ -908,6 +1287,7 @@ class WAGenAIStack(Stack):
                 "BUILDKIT_INLINE_CACHE": "1",
                 "PLATFORM": architecture["build_architecture_argument"],
             },
+            **image_refresh_options,
         )
 
         backend_image = DockerImageAsset(
@@ -920,6 +1300,7 @@ class WAGenAIStack(Stack):
                 "BUILDKIT_INLINE_CACHE": "1",
                 "PLATFORM": architecture["build_architecture_argument"],
             },
+            **image_refresh_options,
         )
 
         # create app execute role
@@ -1486,6 +1867,17 @@ class WAGenAIStack(Stack):
         # Conditionally create stack cleanup resources if auto_cleanup is enabled
         if auto_cleanup:
             self.create_stack_cleanup_resources()
+
+        # Opt-in scheduled / on-demand container image refresh (nothing is created when disabled)
+        if image_refresh_mode != "disabled":
+            self.create_image_refresh_resources(
+                mode=image_refresh_mode,
+                schedule=image_refresh_schedule,
+                build_architecture=architecture["build_architecture_argument"],
+                auto_cleanup=auto_cleanup,
+                deployment_stack_name=deployment_stack_name,
+                access_logs_bucket=access_logs_bucket,
+            )
 
         # Output the frontend ALB DNS name
         cdk.CfnOutput(

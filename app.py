@@ -76,6 +76,29 @@ for checks in nagsuppression_checks:
         wa_genai_stack, [NagPackSuppression(id=checks["rule"], reason=checks["reason"])]
     )
 
+# cdk nag suppressions for the optional image refresh CodeBuild project (scheduled_image_refresh = manual|weekly).
+# They are applied to that project and its children only, so the template is unchanged when the feature is disabled.
+image_refresh_nagsuppression_checks = [
+    {
+        "rule": "AwsSolutions-CB4",
+        "reason": "The image refresh project produces no build artifacts (NO_ARTIFACTS) and uses no cache, and it is configured with the AWS managed key for Amazon S3 (alias/aws/s3, CDK default). The container images it builds are pushed by the CDK CLI to the CDK assets ECR repository and its logs go to CloudWatch Logs, both encrypted at rest by default. A customer managed KMS key would add cost without protecting any project output.",
+    },
+    {
+        "rule": "AwsSolutions-IAM5",
+        "reason": "Wildcards are used only where the resource name is not known at synth time: the log streams of the project's own CloudWatch log group (CodeBuild construct default) and the read-only s3:GetObject*/s3:GetBucket*/s3:List* actions that CodeBuild needs to download its source snapshot object from the dedicated, write-protected snapshot bucket of this stack.",
+    },
+]
+
+if wa_genai_stack.image_refresh_project is not None:
+    NagSuppressions.add_resource_suppressions(
+        wa_genai_stack.image_refresh_project,
+        [
+            NagPackSuppression(id=checks["rule"], reason=checks["reason"])
+            for checks in image_refresh_nagsuppression_checks
+        ],
+        apply_to_children=True,
+    )
+
 cdk.Aspects.of(app).add(AwsSolutionsChecks(verbose=True))
 
 app.synth()

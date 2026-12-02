@@ -5,8 +5,9 @@ ARG PLATFORM="amd64"
 # manual updates for every security patch, which is impractical for this sample project.
 # avoid-platform-with-from: Intentional multi-architecture support. Defaults to amd64 for AWS ECS Fargate
 # deployment while allowing override for local development on different architectures.
+# Base image from the Amazon ECR Public mirror of Docker Official Images (same image as Docker Hub, avoids its anonymous pull rate limits)
 # nosemgrep: avoid-platform-with-from, dockerfile-source-not-pinned
-FROM --platform=linux/${PLATFORM} node:alpine3.23 AS build
+FROM --platform=linux/${PLATFORM} public.ecr.aws/docker/library/node:alpine3.23 AS build
 
 WORKDIR /app
 
@@ -28,8 +29,9 @@ RUN npm run build
 # require manual updates for every security patch, which is impractical for this sample project.
 # avoid-platform-with-from: Intentional multi-architecture support. Defaults to amd64 for AWS ECS Fargate
 # deployment while allowing override for local development on different architectures.
+# Base image from the Amazon ECR Public mirror of Docker Official Images (same image as Docker Hub, avoids its anonymous pull rate limits)
 # nosemgrep: dockerfile-source-not-pinned, avoid-platform-with-from
-FROM --platform=linux/${PLATFORM} nginx:stable-alpine-slim
+FROM --platform=linux/${PLATFORM} public.ecr.aws/docker/library/nginx:stable-alpine-slim
 
 # avoid-apk-upgrade: Security best practice. Running apk upgrade ensures the nginx container has the latest
 # security patches applied, even if the base image has known vulnerabilities at publish time.
