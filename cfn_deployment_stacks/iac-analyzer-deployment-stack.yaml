@@ -580,6 +580,10 @@ Resources:
               - !Sub 'arn:aws:s3:::cdk-*-assets-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:aws:s3:::cdk-*-assets-${AWS::AccountId}-${AWS::Region}/*'
           # CDK Bootstrap ECR permissions
+          # Any update to the CDK bootstrap ContainerAssetsRepository makes the
+          # CloudFormation AWS::ECR::Repository handler re-apply all of its
+          # properties (image tag mutability, scanning configuration, tags),
+          # so these actions are required in addition to the policy/lifecycle ones.
           - Sid: 'CDKBootstrapECR'
             Effect: 'Allow'
             Action:
@@ -589,6 +593,11 @@ Resources:
               - 'ecr:GetRepositoryPolicy'
               - 'ecr:PutLifecyclePolicy'
               - 'ecr:GetLifecyclePolicy'
+              - 'ecr:PutImageTagMutability'
+              - 'ecr:PutImageScanningConfiguration'
+              - 'ecr:TagResource'
+              - 'ecr:UntagResource'
+              - 'ecr:ListTagsForResource'
             Resource: !Sub 'arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/cdk-*-container-assets-${AWS::AccountId}-${AWS::Region}'
           # CDK Bootstrap SSM permissions
           - Sid: 'CDKBootstrapSSM'

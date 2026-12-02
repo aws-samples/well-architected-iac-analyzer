@@ -775,6 +775,15 @@ Per best practice with `relevant=true && applied=false` (otherwise all `"N/A"`):
     `ecs_fargate_app/backend` failed with `ERESOLVE` and every deploy broke (Sept 2026). When
     accepting a Nest bump, also bump `common`, `config` (4.x → 12.x, no 5–11 exist) and `throttler`,
     regenerate `package-lock.json` with `npm install`, then verify with `npm ci && npm run build`.
+18. **The CFN deployer installs the latest CDK CLI (`npm install -g aws-cdk`, unpinned) and runs
+    `cdk bootstrap` with the EC2 role's own credentials**, so a new bootstrap template version can
+    need permissions that `EC2CDKRolesPolicy` lacks. Bootstrap v34 (CLI 2.1149.0, Nov 2026) changed
+    the `ContainerAssetsRepository` policy; on any update of that repository the CloudFormation
+    `AWS::ECR::Repository` handler re-applies every property and needs `ecr:PutImageTagMutability`
+    etc., so deploys failed with `AccessDenied` until those actions were added. When a bootstrap
+    update fails, compare the failing action with the resource type's handler permissions
+    (`aws cloudformation describe-type --type RESOURCE --type-name <Type>` → `handlers`). Keep the
+    template under 51,200 bytes so `--template-body` keeps working (the console upload goes via S3).
 
 ---
 
