@@ -262,14 +262,21 @@ class WAGenAIStack(Stack):
             concurrent_build_limit=1,
         )
 
-        # Only allow assuming the CDK bootstrap roles (deploy, asset publishing,
-        # lookup); CloudFormation applies the changes with the bootstrap
+        # Only allow assuming this stack's CDK bootstrap roles (deploy, asset
+        # publishing, lookup); CloudFormation applies the changes with the bootstrap
         # execution role. No bootstrap or other direct permissions are granted.
+        # The synthesizer resolves the qualifier from the
+        # "@aws-cdk/core:bootstrapQualifier" context or the default qualifier.
+        bootstrap_qualifier = (
+            self.synthesizer.bootstrap_qualifier
+            or self.node.try_get_context("@aws-cdk/core:bootstrapQualifier")
+            or cdk.DefaultStackSynthesizer.DEFAULT_QUALIFIER
+        )
         image_refresh_project.add_to_role_policy(
             iam.PolicyStatement(
                 actions=["sts:AssumeRole"],
                 resources=[
-                    f"arn:{self.partition}:iam::{self.account}:role/cdk-*-{role}-role-{self.account}-{self.region}"
+                    f"arn:{self.partition}:iam::{self.account}:role/cdk-{bootstrap_qualifier}-{role}-role-{self.account}-{self.region}"
                     for role in [
                         "deploy",
                         "file-publishing",
