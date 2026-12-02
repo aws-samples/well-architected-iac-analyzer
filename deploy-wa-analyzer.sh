@@ -311,6 +311,39 @@ check_auth_config() {
     fi
 }
 
+# Function to validate the scheduled image refresh settings (same rules as the CDK stack)
+check_image_refresh_config() {
+    echo "📋 Checking scheduled image refresh configs..."
+
+    if [ -f config.ini ]; then
+        IMAGE_REFRESH_MODE=$(sed -n 's/^scheduled_image_refresh[[:space:]]*=[[:space:]]*//p' config.ini | sed 's/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+        IMAGE_REFRESH_SCHEDULE=$(sed -n 's/^image_refresh_schedule[[:space:]]*=[[:space:]]*//p' config.ini | sed 's/[[:space:]]*$//')
+        IMAGE_REFRESH_MODE=${IMAGE_REFRESH_MODE:-disabled}
+        IMAGE_REFRESH_SCHEDULE=${IMAGE_REFRESH_SCHEDULE:-"cron(0 4 ? * SUN *)"}
+
+        case "$IMAGE_REFRESH_MODE" in
+            "disabled"|"manual"|"weekly")
+                ;;
+            *)
+                echo "❌ Error: Invalid scheduled_image_refresh. Must be one of: disabled, manual, weekly"
+                exit 1
+                ;;
+        esac
+
+        local schedule_regex='^(cron|rate)\([0-9A-Za-z ,*?/#-]+\)$'
+        if ! [[ "$IMAGE_REFRESH_SCHEDULE" =~ $schedule_regex ]]; then
+            echo "❌ Error: Invalid image_refresh_schedule. Must be an EventBridge schedule expression such as cron(0 4 ? * SUN *) or rate(7 days)"
+            exit 1
+        fi
+
+        if [ "$IMAGE_REFRESH_MODE" = "weekly" ]; then
+            echo "✅ Scheduled image refresh: weekly (schedule: $IMAGE_REFRESH_SCHEDULE, UTC)"
+        else
+            echo "✅ Scheduled image refresh: $IMAGE_REFRESH_MODE"
+        fi
+    fi
+}
+
 # Function to setup dependencies
 setup_dependencies() {
     echo "📦 Setting up dependencies..."
@@ -374,8 +407,12 @@ deploy_stack() {
     cdk bootstrap "aws://$AWS_ACCOUNT/$REGION"
     
     # Deploy stack
-    echo "Deploying stack..."
-    cdk deploy --require-approval never
+    # A unique image refresh token always rebuilds the container images (latest base images and
+    # OS packages, no local build cache), even when their source did not change. This also prevents
+    # a redeploy from rolling ECS back to older images after a scheduled image refresh.
+    IMAGE_REFRESH_TOKEN=$(date -u +%Y%m%dT%H%M%SZ)
+    echo "Deploying stack (image_refresh_token=$IMAGE_REFRESH_TOKEN)..."
+    cdk deploy --require-approval never -c "image_refresh_token=$IMAGE_REFRESH_TOKEN"
     
     # Print post-deployment information
     echo -e "\n📝 Post-Deployment Steps:"
@@ -398,6 +435,7 @@ main() {
     # Run deployment steps
     check_prerequisites
     check_auth_config
+    check_image_refresh_config
     setup_dependencies
     deploy_stack
     
