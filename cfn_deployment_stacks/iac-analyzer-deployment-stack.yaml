@@ -8,19 +8,19 @@ Parameters:
     Default: 'True'
     AllowedValues: ['True', 'False']
     Description: 'Deploy with internet-facing load balancer (True, default) or internal load balancer (False). WARNING: With the default internet-facing configuration, it is strongly recommended to also enable authentication to properly secure your application.'
-  
+
   ModelId:
     Type: String
     Default: 'global.anthropic.claude-sonnet-5-5'
     Description: 'Amazon Bedrock Model ID to use for analysis. By default uses Claude Sonnet 5.5. You can also use other supported models such as Claude Opus 5.5 (global.anthropic.claude-opus-5-5), Claude Sonnet 5 (global.anthropic.claude-sonnet-5), Claude Fable 5.1 (global.anthropic.claude-fable-5-1), Claude Opus 5 (global.anthropic.claude-opus-5), Claude Fable 5 (global.anthropic.claude-fable-5) or Claude Opus 4.8 (global.anthropic.claude-opus-4-8). Claude Fable 5.1 is an Anthropic Covered Model: your account must first opt in to AWS review (Bedrock data retention mode "aws_review"). The default model uses a GLOBAL cross-Region inference profile, which routes requests to any supported AWS commercial Region worldwide for optimal performance and cost savings. If your organization has data residency or compliance requirements, consider using a GEOGRAPHIC inference profile instead (e.g., "us." or "eu." prefix).'
-  
+
   BatchSize:
     Type: Number
     Default: 5
     MinValue: 1
     MaxValue: 30
     Description: 'Batch size for analysis processing. Controls how many questions are processed in parallel. Default is 5. Lower values (1-3) reduce API throttling risk, higher values (6-30) enable faster processing but increase the risk of Amazon Bedrock throttling.'
-    
+
   VectorStoreType:
     Type: String
     Default: 's3_vectors'
@@ -33,13 +33,13 @@ Parameters:
     Default: 'True'
     AllowedValues: ['True', 'False (Not Recommended)']
     Description: 'Enable authentication for the application'
-  
+
   AuthType:
     Type: String
     Default: 'new-cognito'
     AllowedValues: ['none', 'new-cognito', 'existing-cognito', 'oidc']
     Description: 'Authentication type to use (none, new-cognito, existing-cognito, oidc). Required when Authentication is True.'
-  
+
   # Certificate Settings
   CertificateArn:
     Type: String
@@ -47,112 +47,112 @@ Parameters:
     Description: 'ARN of the SSL certificate in ACM. Required when Authentication is True. Example: arn:aws:acm:region:account:certificate/certificate-id'
     AllowedPattern: '^(arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/[a-zA-Z0-9-]+|)$'
     ConstraintDescription: 'Certificate ARN must be in the format: arn:aws:acm:region:account:certificate/certificate-id or empty'
-  
+
   # New Cognito Settings
   CognitoDomainPrefix:
     Type: String
     Default: ''
     Description: 'Domain prefix for the new Cognito user pool. Required when "Authentication Method = new-cognito". Must be unique within your region. Example: wa-analyzer'
-  
+
   CallbackUrls:
     Type: String
     Default: ''
     Description: 'Comma-separated list of allowed callback URLs for Cognito. Required when "Authentication Method = new-cognito". Example: https://wa-analyzer.example.com/oauth2/idpresponse'
-  
+
   LogoutUrl:
     Type: String
     Default: ''
     Description: 'URL to redirect to after logout. Required when "Authentication Method = new-cognito". Example: https://wa-analyzer.example.com'
-  
+
   # Existing Cognito Settings
   ExistingUserPoolArn:
     Type: String
     Default: ''
     Description: 'ARN of the existing Cognito user pool. Required when "Authentication Method = existing-cognito". Example: arn:aws:cognito-idp:region:account:userpool/pool-id'
-  
+
   ExistingUserPoolClientId:
     Type: String
     Default: ''
     Description: 'Client ID of the existing Cognito user pool. Required when "Authentication Method = existing-cognito".'
-  
+
   ExistingUserPoolDomain:
     Type: String
     Default: ''
     Description: 'Domain of the existing Cognito user pool. Required when "Authentication Method = existing-cognito". Example: domain.auth.region.amazoncognito.com'
-  
+
   ExistingCognitoLogoutUrl:
     Type: String
     Default: ''
     Description: 'Logout URL for the existing Cognito user pool. Required when "Authentication Method = existing-cognito". Example: https://wa-analyzer.example.com'
-  
+
   # OIDC Settings
   OidcIssuer:
     Type: String
     Default: ''
     Description: 'OIDC issuer URL. Required when "Authentication Method = oidc". Example for Okta: https://<okta-tenant-id>.us.auth0.com/authorize'
-  
+
   OidcClientId:
     Type: String
     Default: ''
     Description: 'OIDC client ID. Required when "Authentication Method = oidc".'
-  
+
   OidcAuthorizationEndpoint:
     Type: String
     Default: ''
     Description: 'OIDC authorization endpoint. Required when "Authentication Method = oidc". Example for Okta: https://<okta-tenant-id>.us.auth0.com/authorize'
-  
+
   OidcTokenEndpoint:
     Type: String
     Default: ''
     Description: 'OIDC token endpoint. Required when "Authentication Method = oidc". Example for Okta: https://<okta-tenant-id>.us.auth0.com/oauth/token'
-  
+
   OidcUserInfoEndpoint:
     Type: String
     Default: ''
     Description: 'OIDC user info endpoint. Required when "Authentication Method = oidc". Example for Okta: https://<okta-tenant-id>.us.auth0.com/userinfo'
-  
+
   OidcLogoutUrl:
     Type: String
     Default: ''
     Description: 'OIDC logout URL. Required when "Authentication Method = oidc". Example for Okta: https://<okta-tenant-id>.us.auth0.com/v2/logout?client_id=<oidc-client-id>&returnTo=https://wa-analyzer.example.com (# Refer to https://auth0.com/docs/authenticate/login/logout)'
-  
-Metadata: 
-  AWS::CloudFormation::Interface: 
-    ParameterGroups: 
-      - 
-        Label: 
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      -
+        Label:
           default: "Global Settings (Required)"
-        Parameters: 
+        Parameters:
           - PublicLoadBalancer
           - ModelId
           - BatchSize
           - VectorStoreType
-      - 
-        Label: 
+      -
+        Label:
           default: "Authentication Settings (Optional)"
-        Parameters: 
+        Parameters:
           - Authentication
           - AuthType
           - CertificateArn
-      - 
-        Label: 
+      -
+        Label:
           default: 'New-Cognito Settings (Optional, only if Authentication Method is "new-cognito")'
-        Parameters: 
+        Parameters:
           - CognitoDomainPrefix
           - CallbackUrls
           - LogoutUrl
-      - 
-        Label: 
+      -
+        Label:
           default: 'Existing-Cognito Settings (Optional, only if Authentication Method is "existing-cognito")'
-        Parameters: 
+        Parameters:
           - ExistingUserPoolArn
           - ExistingUserPoolClientId
           - ExistingUserPoolDomain
           - ExistingCognitoLogoutUrl
-      - 
-        Label: 
+      -
+        Label:
           default: 'OIDC Settings (Optional, only if Authentication Method is "oidc")'
-        Parameters: 
+        Parameters:
           - OidcIssuer
           - OidcClientId
           - OidcAuthorizationEndpoint
@@ -161,7 +161,7 @@ Metadata:
           - OidcLogoutUrl
     ParameterLabels:
       # Global Settings
-      PublicLoadBalancer: 
+      PublicLoadBalancer:
         default: "Deploy with internet-facing Application Load Balancer?"
       ModelId:
         default: "Amazon Bedrock Model ID"
@@ -169,7 +169,7 @@ Metadata:
         default: "Analysis Batch Size"
       VectorStoreType:
         default: "Knowledge Base Vector Store Type"
-        
+
       # Authentication Settings
       Authentication:
         default: "Enable Authentication"
@@ -177,7 +177,7 @@ Metadata:
         default: "Authentication Method"
       CertificateArn:
         default: "SSL Certificate ARN"
-        
+
       # New Cognito Settings
       CognitoDomainPrefix:
         default: "Cognito Domain Prefix"
@@ -185,7 +185,7 @@ Metadata:
         default: "Allowed Callback URLs"
       LogoutUrl:
         default: "Logout Redirect URL"
-        
+
       # Existing Cognito Settings
       ExistingUserPoolArn:
         default: "Existing Cognito User Pool ARN"
@@ -195,7 +195,7 @@ Metadata:
         default: "Existing Cognito Domain"
       ExistingCognitoLogoutUrl:
         default: "Existing Cognito Logout URL"
-        
+
       # OIDC Settings
       OidcIssuer:
         default: "OIDC Issuer URL"
@@ -275,7 +275,7 @@ Rules:
           - !Equals [!Ref AuthType, 'existing-cognito']
           - !Equals [!Ref AuthType, 'oidc']
         AssertDescription: "When Authentication is enabled, Auth Type must be one of: new-cognito, existing-cognito, oidc"
-  
+
 Resources:
   # CloudWatch Log Group with retention
   # checkov:skip=CKV_AWS_158: This is a temporary deployment environment. Logs contain only package installation and CDK build/deployment process information with no sensitive data. CloudWatch Logs are encrypted by default using AWS-managed server-side encryption with 256-bit AES-GCM.
@@ -293,7 +293,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      LogGroupName: !Join 
+      LogGroupName: !Join
         - '-'
         - - 'iac-deployment-logs'
           - !Ref 'AWS::Region'
@@ -432,13 +432,13 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-IGW'
-  
+
   IGWAttachment:
     Type: 'AWS::EC2::VPCGatewayAttachment'
     Properties:
       VpcId: !Ref VPC
       InternetGatewayId: !Ref InternetGateway
-  
+
   PublicRouteTable:
     Type: 'AWS::EC2::RouteTable'
     Properties:
@@ -446,7 +446,7 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-Public-RT'
-  
+
   PublicRoute:
     Type: 'AWS::EC2::Route'
     DependsOn: IGWAttachment
@@ -454,7 +454,7 @@ Resources:
       RouteTableId: !Ref PublicRouteTable
       DestinationCidrBlock: '0.0.0.0/0'
       GatewayId: !Ref InternetGateway
-  
+
   PublicSubnetRouteTableAssociation:
     Type: 'AWS::EC2::SubnetRouteTableAssociation'
     Properties:
@@ -530,7 +530,7 @@ Resources:
               - 'cloudformation:ListStacks'
               - 'cloudformation:ValidateTemplate'
               - 'cloudformation:DeleteChangeSet'
-            Resource: 
+            Resource:
               - !Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/CDKToolkit/*'
               - !Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/WA-IaC-Analyzer-*'
           # CDK Bootstrap IAM permissions
@@ -550,7 +550,7 @@ Resources:
               - 'iam:TagRole'
               - 'iam:UntagRole'
               - 'iam:PassRole'
-            Resource: 
+            Resource:
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-deploy-role-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-file-publishing-role-${AWS::AccountId}-${AWS::Region}'
               - !Sub 'arn:aws:iam::${AWS::AccountId}:role/cdk-*-image-publishing-role-${AWS::AccountId}-${AWS::Region}'
@@ -649,7 +649,7 @@ Resources:
               - 'logs:CreateLogStream'
               - 'logs:PutLogEvents'
               - 'logs:DescribeLogStreams'
-            Resource: 
+            Resource:
               - !GetAtt DeploymentLogGroup.Arn
               - !Sub '${DeploymentLogGroup.Arn}:*'
       Roles:
@@ -684,7 +684,7 @@ Resources:
             /var/log/deploy-wa-analyzer.log:
               content: "Well-Architected IaC Analyzer deployment log\n"
               mode: "000666"
-              
+
         # Ensure network connectivity is established
         02_ensure_connectivity:
           files:
@@ -692,7 +692,7 @@ Resources:
               content: |
                 #!/bin/bash
                 echo "Checking network connectivity..." >> /var/log/user-data.log
-                
+
                 # Wait for network to be available
                 for i in {1..30}; do
                   echo "Network check attempt $i..." >> /var/log/user-data.log
@@ -702,7 +702,7 @@ Resources:
                   fi
                   sleep 10
                 done
-                
+
                 echo "Network check failed after 30 attempts" >> /var/log/user-data.log
                 exit 1
               mode: "000755"
@@ -733,67 +733,67 @@ Resources:
             /usr/local/bin/install-packages.sh:
               content: |
                 #!/bin/bash
-                
+
                 echo "Starting package installation..." >> /var/log/user-data.log
-                
+
                 # Retry logic for package installation
                 MAX_RETRIES=5
                 RETRY_DELAY=30
-                
+
                 for i in $(seq 1 $MAX_RETRIES); do
                   echo "Installation attempt $i of $MAX_RETRIES" >> /var/log/user-data.log
-                  
+
                   # Clean any cached data
                   dnf clean all >> /var/log/user-data.log 2>&1
-                  
+
                   # Try to install packages (nodejs/npm will be installed via nvm)
                   if dnf install -y git docker python3.13 python3.13-pip pip aws-cli aws-cfn-bootstrap amazon-cloudwatch-agent >> /var/log/user-data.log 2>&1; then
                     echo "Package installation successful!" >> /var/log/user-data.log
-                    
+
                     # Set NVM_DIR to a known absolute path
                     export NVM_DIR="/root/.nvm"
                     echo "Creating NVM directory: $NVM_DIR" >> /var/log/user-data.log
                     mkdir -p "$NVM_DIR"
-                    
+
                     # Download and install nvm (https://nodejs.org/en/download)
                     echo "Installing nvm to $NVM_DIR..." >> /var/log/user-data.log
                     curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh 2>> /var/log/user-data.log | bash >> /var/log/user-data.log 2>&1
-                    
+
                     # Source nvm
                     [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-                    
+
                     # Download and install Node.js
                     echo "Installing Node.js 24..." >> /var/log/user-data.log
                     nvm install 24 >> /var/log/user-data.log 2>&1
-                    
+
                     # Get the installed node version path
                     NODE_VERSION=$(nvm current)
                     NODE_PATH="$NVM_DIR/versions/node/$NODE_VERSION/bin"
-                    
+
                     echo "Node installed at: $NODE_PATH" >> /var/log/user-data.log
-                    
+
                     # Create symlinks to /usr/local/bin for global access
                     echo "Creating symlinks for global access..." >> /var/log/user-data.log
                     ln -sf "$NODE_PATH/node" /usr/local/bin/node
                     ln -sf "$NODE_PATH/npm" /usr/local/bin/npm
                     ln -sf "$NODE_PATH/npx" /usr/local/bin/npx
-                    
+
                     # Verify the symlinks work
                     echo "Node.js version: $(/usr/local/bin/node -v)" >> /var/log/user-data.log 2>&1
                     echo "npm version: $(/usr/local/bin/npm -v)" >> /var/log/user-data.log 2>&1
-                    
+
                     # Verify they're in PATH
                     echo "Verifying PATH access..." >> /var/log/user-data.log
                     which node >> /var/log/user-data.log 2>&1
                     which npm >> /var/log/user-data.log 2>&1
-                    
+
                     exit 0
                   else
                     echo "Package installation failed. Retrying in $RETRY_DELAY seconds..." >> /var/log/user-data.log
                     sleep $RETRY_DELAY
                   fi
                 done
-                
+
                 echo "Failed to install packages after $MAX_RETRIES attempts" >> /var/log/user-data.log
                 exit 1
               mode: "000755"
@@ -845,15 +845,15 @@ Resources:
               command: |
                 echo "Installing AWS CDK globally..." >> /var/log/user-data.log
                 npm install -g aws-cdk >> /var/log/user-data.log 2>&1
-                
+
                 # Get the directory where node is installed (follow the symlink)
                 NODE_BIN_DIR=$(dirname $(readlink -f /usr/local/bin/node))
                 echo "Node bin directory: $NODE_BIN_DIR" >> /var/log/user-data.log
-                
+
                 # CDK is installed in the same bin directory
                 CDK_PATH="$NODE_BIN_DIR/cdk"
                 echo "CDK path: $CDK_PATH" >> /var/log/user-data.log
-                
+
                 # Verify CDK exists
                 if [ -f "$CDK_PATH" ]; then
                   echo "CDK found at $CDK_PATH" >> /var/log/user-data.log
@@ -865,7 +865,7 @@ Resources:
                   ls -la "$NODE_BIN_DIR" >> /var/log/user-data.log
                   exit 1
                 fi
-                
+
                 # Verify CDK works
                 echo "CDK version: $(/usr/local/bin/cdk --version)" >> /var/log/user-data.log 2>&1
 
@@ -876,7 +876,7 @@ Resources:
               content: !Sub |
                 #!/bin/bash -xe
                 CONFIG_FILE="/home/ec2-user/well-architected-iac-analyzer/config.ini"
-                
+
                 # Update basic settings
                 sed -i "s/^model_id = .*$/model_id = ${ModelId}/" $CONFIG_FILE
                 sed -i "s/^public_load_balancer = .*$/public_load_balancer = ${PublicLoadBalancer}/" $CONFIG_FILE
@@ -894,90 +894,90 @@ Resources:
                   sed -i "s/^authentication = .*$/authentication = ${Authentication}/" $CONFIG_FILE
                 fi
                 sed -i "s/^auth_type = .*$/auth_type = ${AuthType}/" $CONFIG_FILE
-                
+
                 # Update certificate ARN if specified
                 if [ "${CertificateArn}" != "" ]; then
                   sed -i "s|^certificate_arn = .*$|certificate_arn = ${CertificateArn}|" $CONFIG_FILE
                 fi
-                
+
                 # Update New Cognito settings if applicable
                 if [ "${AuthType}" == "new-cognito" ]; then
                   if [ "${CognitoDomainPrefix}" != "" ]; then
                     sed -i "s/^cognito_domain_prefix = .*$/cognito_domain_prefix = ${CognitoDomainPrefix}/" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${CallbackUrls}" != "" ]; then
                     sed -i "s|^callback_urls = .*$|callback_urls = ${CallbackUrls}|" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${LogoutUrl}" != "" ]; then
                     sed -i "s|^logout_url = .*$|logout_url = ${LogoutUrl}|" $CONFIG_FILE
                   fi
                 fi
-                
+
                 # Update Existing Cognito settings if applicable
                 if [ "${AuthType}" == "existing-cognito" ]; then
                   if [ "${ExistingUserPoolArn}" != "" ]; then
                     sed -i "s|^existing_user_pool_arn = .*$|existing_user_pool_arn = ${ExistingUserPoolArn}|" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${ExistingUserPoolClientId}" != "" ]; then
                     sed -i "s/^existing_user_pool_client_id = .*$/existing_user_pool_client_id = ${ExistingUserPoolClientId}/" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${ExistingUserPoolDomain}" != "" ]; then
                     sed -i "s/^existing_user_pool_domain = .*$/existing_user_pool_domain = ${ExistingUserPoolDomain}/" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${ExistingCognitoLogoutUrl}" != "" ]; then
                     sed -i "s|^existing_cognito_logout_url = .*$|existing_cognito_logout_url = ${ExistingCognitoLogoutUrl}|" $CONFIG_FILE
                   fi
                 fi
-                
+
                 # Update OIDC settings if applicable
                 if [ "${AuthType}" == "oidc" ]; then
                   if [ "${OidcIssuer}" != "" ]; then
                     sed -i "s|^oidc_issuer = .*$|oidc_issuer = ${OidcIssuer}|" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${OidcClientId}" != "" ]; then
                     sed -i "s/^oidc_client_id = .*$/oidc_client_id = ${OidcClientId}/" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${OidcAuthorizationEndpoint}" != "" ]; then
                     sed -i "s|^oidc_authorization_endpoint = .*$|oidc_authorization_endpoint = ${OidcAuthorizationEndpoint}|" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${OidcTokenEndpoint}" != "" ]; then
                     sed -i "s|^oidc_token_endpoint = .*$|oidc_token_endpoint = ${OidcTokenEndpoint}|" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${OidcUserInfoEndpoint}" != "" ]; then
                     sed -i "s|^oidc_user_info_endpoint = .*$|oidc_user_info_endpoint = ${OidcUserInfoEndpoint}|" $CONFIG_FILE
                   fi
-                  
+
                   if [ "${OidcLogoutUrl}" != "" ]; then
                     sed -i "s|^oidc_logout_url = .*$|oidc_logout_url = ${OidcLogoutUrl}|" $CONFIG_FILE
                   fi
                 fi
-                
+
                 # Log the updated configuration
                 echo "Updated configuration:" >> /var/log/deploy-wa-analyzer.log
                 cat $CONFIG_FILE >> /var/log/deploy-wa-analyzer.log
               mode: "000755"
               owner: "ec2-user"
               group: "ec2-user"
-              
+
             /home/ec2-user/run-deployment.sh:
               content: !Sub |
                 #!/bin/bash -xe
                 cd /home/ec2-user
                 git clone https://github.com/aws-samples/well-architected-iac-analyzer.git
                 cd well-architected-iac-analyzer
-                
+
                 # Update the configuration
                 /home/ec2-user/update-config.sh
-                
+
                 chmod +x deploy-wa-analyzer.sh
                 export AWS_REGION=${AWS::Region}
                 ./deploy-wa-analyzer.sh -r ${AWS::Region} -c docker -a ${AWS::StackName}
@@ -1021,14 +1021,14 @@ Resources:
                 export AWS_DEFAULT_REGION=${AWS::Region}
 
                 cat /tmp/delete-stack-event.json
-                
+
                 # Send event to EventBridge for stack deletion
                 echo "Sending deletion event to EventBridge at $(date)"
                 aws events put-events --entries file:///tmp/delete-stack-event.json
-                
+
                 # Wait 2 minutes before trying again in case the first attempt fails
                 sleep 120
-                
+
                 # Send the event again as a backup
                 echo "Sending backup deletion event to EventBridge at $(date)"
                 aws events put-events --entries file:///tmp/delete-stack-event.json
@@ -1038,11 +1038,11 @@ Resources:
               command: !Sub |
                 echo "Sending completion signal to CloudFormation at $(date)" >> /var/log/deploy-wa-analyzer.log
                 /opt/aws/bin/cfn-signal -e 0 --stack ${AWS::StackName} --resource EC2Instance --region ${AWS::Region} >> /var/log/deploy-wa-analyzer.log 2>&1
-                
+
                 # Wait a moment to ensure signal is processed
                 sleep 30
                 echo "Signal sent successfully at $(date)" >> /var/log/deploy-wa-analyzer.log
-            
+
             02_schedule_deletion:
               command: |
                 if [ -f /tmp/deployment-failure ]; then
@@ -1075,7 +1075,7 @@ Resources:
           #!/bin/bash -xe
           # Exit on any error and log everything
           set -e
-          
+
           # Create log file with exec redirection for better error reporting
           touch /var/log/user-data.log
           chmod 666 /var/log/user-data.log
@@ -1106,7 +1106,7 @@ Resources:
               fi
             fi
           done
-          
+
           # Retry installing cfn-bootstrap
           for i in {1..5}; do
             echo "cfn-bootstrap installation attempt $i..."
@@ -1139,14 +1139,14 @@ Resources:
               exit 1
             fi
           done
-          
+
           # Initialize cfn-init with retries
           echo "Running cfn-init..."
           for i in {1..3}; do
             echo "cfn-init attempt $i..."
             /opt/aws/bin/cfn-init -v --stack ${AWS::StackName} --resource EC2Instance --region ${AWS::Region} --configsets default
             CFN_INIT_RESULT=$?
-            
+
             if [ $CFN_INIT_RESULT -eq 0 ]; then
               echo "cfn-init completed successfully"
               break
