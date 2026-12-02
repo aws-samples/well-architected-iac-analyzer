@@ -614,7 +614,7 @@ the analysis bucket/table, and prints the outputs needed for `.env`.
 | `oidc_issuer`, `oidc_client_id`, `oidc_authorization_endpoint`, `oidc_token_endpoint`, `oidc_user_info_endpoint`, `oidc_logout_url` | `auth_config.oidc` | — | — | CFN `Oidc*`; secret `WAIaCAnalyzerOIDCSecret` |
 | `extended_context_window` (**not present in shipped config.ini**; fallback `False`) | `extended_context_window` | `EXTENDED_CONTEXT_WINDOW` | `aws.bedrock.extendedContextWindow` | not in CFN stack |
 | `scheduled_image_refresh` (`disabled` default \| `manual` \| `weekly`; missing/empty → `disabled`) | `image_refresh_mode` (`parse_image_refresh_config`) | — | — | CFN `ScheduledImageRefresh`, `deploy-wa-analyzer.sh` validation, README |
-| `image_refresh_schedule` (default `cron(0 4 ? * SUN *)`, UTC; must match `^(cron\|rate)\([0-9A-Za-z ,*?/#-]+\)$`) | `image_refresh_schedule` | — | — | CFN `ImageRefreshSchedule` (same `AllowedPattern`), `deploy-wa-analyzer.sh` validation, README |
+| `image_refresh_schedule` (default `cron(0 4 ? * SUN *)`, UTC; must match `^(cron\|rate)\([0-9A-Za-z ,*?/#-]+\)$`, and synth additionally runs `image_refresh_schedule_error`: cron needs 6 fields with `?` as exactly one of day-of-month/day-of-week, rate needs `rate(<N> minute\|minutes\|hour\|hours\|day\|days)` with the singular unit only for 1) | `image_refresh_schedule` | — | — | CFN `ImageRefreshSchedule` (same `AllowedPattern`, first-line guard only), `deploy-wa-analyzer.sh` validation (pattern only), README |
 
 Other backend env: `AWS_REGION` (fallback `CDK_DEPLOY_REGION`), `WA_DOCS_S3_BUCKET`,
 `KNOWLEDGE_BASE_ID`, `LENS_METADATA_TABLE`, `ANALYSIS_STORAGE_BUCKET`, `ANALYSIS_METADATA_TABLE`,

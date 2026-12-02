@@ -44,6 +44,41 @@ DEFAULT_IMAGE_REFRESH_SCHEDULE = "cron(0 4 ? * SUN *)"
 # Same pattern as deploy-wa-analyzer.sh and the CloudFormation deployment stack.
 IMAGE_REFRESH_SCHEDULE_PATTERN = r"^(cron|rate)\([0-9A-Za-z ,*?/#-]+\)$"
 
+
+def image_refresh_schedule_error(schedule: str):
+    """
+    Return why an EventBridge schedule expression would be rejected at deploy
+    time, or None if it is valid. Checks the structure on top of the character
+    pattern: cron() needs exactly 6 fields with "?" as exactly one of
+    day-of-month/day-of-week, rate() needs a positive integer and a unit that is
+    singular only for 1.
+    """
+    if not re.fullmatch(IMAGE_REFRESH_SCHEDULE_PATTERN, schedule):
+        return "it must be an EventBridge cron(...) or rate(...) expression"
+    body = schedule[len("cron(") : -1]
+    if schedule.startswith("cron("):
+        fields = body.split()
+        if len(fields) != 6:
+            return (
+                "cron() needs exactly 6 fields (minutes hours day-of-month month "
+                f"day-of-week year), found {len(fields)}"
+            )
+        # Exactly one day field is "?" and there is no other "?" anywhere
+        if [fields[2], fields[4]].count("?") != 1 or schedule.count("?") != 1:
+            return (
+                "cron() needs '?' as exactly one of the day-of-month (3rd) and "
+                "day-of-week (5th) fields, and nowhere else"
+            )
+        return None
+    match = re.fullmatch(r"([1-9][0-9]*) (minute|minutes|hour|hours|day|days)", body)
+    if not match:
+        return (
+            "rate() must be rate(<positive integer> <minute|minutes|hour|hours|day|days>)"
+        )
+    if (int(match.group(1)) == 1) == match.group(2).endswith("s"):
+        return "rate() uses a singular unit (minute, hour, day) for 1 and a plural unit otherwise"
+    return None
+
 # Glob patterns (evaluated in order, the last matching pattern wins) that select
 # the files of the source snapshot used by the image refresh CodeBuild project.
 # It is an allowlist: everything is excluded first (including dotfiles such as
@@ -99,11 +134,12 @@ class WAGenAIStack(Stack):
             config.get("settings", "image_refresh_schedule", fallback="").strip()
             or DEFAULT_IMAGE_REFRESH_SCHEDULE
         )
-        if not re.fullmatch(IMAGE_REFRESH_SCHEDULE_PATTERN, schedule):
+        schedule_error = image_refresh_schedule_error(schedule)
+        if schedule_error:
             raise ValueError(
-                f"Invalid image_refresh_schedule value '{schedule}' in config.ini. "
-                "Must be an Amazon EventBridge schedule expression such as "
-                f"'{DEFAULT_IMAGE_REFRESH_SCHEDULE}' or 'rate(7 days)'"
+                f"Invalid image_refresh_schedule value '{schedule}' in config.ini: "
+                f"{schedule_error}. Examples: '{DEFAULT_IMAGE_REFRESH_SCHEDULE}', "
+                "'rate(7 days)'"
             )
 
         return mode, schedule
