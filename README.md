@@ -709,7 +709,10 @@ Only one refresh runs at a time. If the schedule fires while another refresh is 
    ./trigger-image-refresh.sh -r us-west-2
    # Start a refresh and wait until it finishes (exits with a non-zero status if it fails)
    ./trigger-image-refresh.sh -r us-west-2 -w
+   # Stack deployed under another name (for example with `cdk deploy` without CDK_DEPLOY_REGION)
+   ./trigger-image-refresh.sh -r us-west-2 -s WA-IaC-Analyzer-default-GenAIStack -w
    ```
+   By default the script uses the stack name `WA-IaC-Analyzer-<region>-GenAIStack`; use `-s <stack-name>` to override it.
 
 The build logs are available in the CodeBuild console and in the CloudWatch Logs log group `/aws/codebuild/WA-IaC-Analyzer-{region}-GenAIStack-ImageRefresh`, which the stack manages: logs are kept for 3 months, and the log group is deleted when you disable the refresh or delete the stack.
 

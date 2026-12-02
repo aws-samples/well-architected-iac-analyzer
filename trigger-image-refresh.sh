@@ -26,25 +26,30 @@ POLL_INTERVAL_SECONDS=${POLL_INTERVAL_SECONDS:-30}
 
 # Print script usage
 print_usage() {
-    echo "Usage: ./trigger-image-refresh.sh -r region [-w]"
+    echo "Usage: ./trigger-image-refresh.sh -r region [-s stack_name] [-w]"
     echo ""
     echo "Required Options:"
-    echo "  -r    AWS Region where the WA-IaC-Analyzer-<region>-GenAIStack stack is deployed"
+    echo "  -r    AWS Region where the stack is deployed"
     echo ""
     echo "Additional Options:"
+    echo "  -s    Stack name (default: WA-IaC-Analyzer-<region>-GenAIStack). Use it for stacks deployed"
+    echo "        without CDK_DEPLOY_REGION, e.g. WA-IaC-Analyzer-default-GenAIStack"
     echo "  -w    Wait for the image refresh to finish (exits with a non-zero status if it fails)"
     echo "  -h    Show this help message"
     echo ""
     echo "Example:"
     echo "  ./trigger-image-refresh.sh -r us-east-1"
     echo "  ./trigger-image-refresh.sh -r us-east-1 -w"
+    echo "  ./trigger-image-refresh.sh -r us-east-1 -s WA-IaC-Analyzer-default-GenAIStack -w"
 }
 
 # Parse command line arguments
 WAIT_FOR_BUILD=false
-while getopts "r:wh" flag; do
+STACK_NAME=""
+while getopts "r:s:wh" flag; do
     case "${flag}" in
         r) REGION=${OPTARG};;
+        s) STACK_NAME=${OPTARG};;
         w) WAIT_FOR_BUILD=true;;
         h) print_usage
            exit 0;;
@@ -60,7 +65,8 @@ if [ -z "$REGION" ]; then
     exit 1
 fi
 
-STACK_NAME="WA-IaC-Analyzer-${REGION}-GenAIStack"
+# Default stack name used by the deployment scripts and the CloudFormation deployment stack
+STACK_NAME=${STACK_NAME:-"WA-IaC-Analyzer-${REGION}-GenAIStack"}
 
 # Function to check prerequisites
 check_prerequisites() {

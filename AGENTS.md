@@ -89,7 +89,7 @@ well-architected-iac-analyzer/
 ├── finch-compose.dev.yaml                      ← Local dev compose: backend (:3000, hot reload, AUTH_DEV_MODE) + frontend (Vite :8080). Reads env from .env.
 ├── deploy-wa-analyzer.sh                       ← Script deploy: prereq checks, config.ini validation (incl. image refresh keys), venv + npm installs, `cdk bootstrap` + `cdk deploy -c image_refresh_token=<UTC timestamp>` (always rebuilds images). `-a <stack>` enables auto-cleanup of the CFN deployer stack.
 ├── destroy-wa-analyzer.sh                      ← Script teardown: prereq checks, venv, `cdk destroy --force` (5 s warning). Prefer CloudFormation console deletion.
-├── trigger-image-refresh.sh                    ← AWS CLI only: `-r <region>` reads the `ImageRefreshProjectName` output of `WA-IaC-Analyzer-{region}-GenAIStack`, starts the CodeBuild image refresh, prints build id + console link; `-w` polls until done (non-zero exit on failure).
+├── trigger-image-refresh.sh                    ← AWS CLI only: `-r <region> [-s <stack-name>]` reads the `ImageRefreshProjectName` output of the stack (default `WA-IaC-Analyzer-{region}-GenAIStack`), starts the CodeBuild image refresh, prints build id + console link; `-w` polls until done (non-zero exit on failure).
 ├── dev.sh                                      ← Local dev manager: validates tools/creds (.env), installs all deps, runs `docker|finch compose -f finch-compose.dev.yaml up --build|down`.
 ├── assets/                                     ← Images used by README.
 │   ├── wa_genai_app_diagram.png                ← Solution architecture diagram.
@@ -680,7 +680,7 @@ directory, so keep synth copies and `-o` output there). Test `scheduled_image_re
   `./destroy-wa-analyzer.sh -r <region> -c docker|finch`.
 - Manual: `export CDK_DEPLOY_REGION=… CDK_DOCKER=… AWS_ECR_IGNORE_CREDS_STORAGE=true && cdk bootstrap && cdk deploy -c image_refresh_token=$(date -u +%Y%m%dT%H%M%SZ)`
   (the token is optional but recommended, see §10).
-- Image refresh (when enabled): `./trigger-image-refresh.sh -r <region> [-w]`, the `ImageRefreshStartCommand`
+- Image refresh (when enabled): `./trigger-image-refresh.sh -r <region> [-s <stack-name>] [-w]`, the `ImageRefreshStartCommand`
   output, or **Start build** in the console. It redeploys the stack (ECS task replacement), so it is a
   production change too.
 - Stack name `WA-IaC-Analyzer-{region}-GenAIStack`. Prefer deleting via the CloudFormation console.
