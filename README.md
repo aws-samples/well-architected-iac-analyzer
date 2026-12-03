@@ -2,26 +2,29 @@
 # Well-Architected IaC (Infrastructure as Code) Analyzer
 
 > [!IMPORTANT]
-> **📢 Introducing the AWS Well-Architected Agent (Public Preview)**
+> **📢 AWS Ops Agent integrates with Well-Architected optimization**
 >
-> On October 1, 2026, AWS announced the **AWS Well-Architected Agent**, now available in **public preview**: an AI-powered AWS service that continuously analyzes your AWS environment and delivers personalized, prioritized recommendations across cost, security, performance, and resilience.
+> On December 2, 2026, AWS announced that **AWS Ops Agent** (formerly AWS DevOps Agent) integrates with **Well-Architected optimization**, a service provided by AWS Support. Well-Architected optimization is an AI-powered cloud optimization service that continuously analyzes your AWS environment and delivers personalized, prioritized recommendations across cost, security, performance, and resilience.
 >
-> The AWS Well-Architected Agent covers the core of what this open-source IaC Analyzer does, including on-demand architecture reviews, and goes well beyond it:
+> Well-Architected optimization covers the core of what this open-source IaC Analyzer does, including on-demand architecture reviews of your AWS CloudFormation, Terraform, and AWS CDK files, and goes well beyond it:
 >
-> - Ongoing analysis of your live AWS environment across your AWS accounts and commercial AWS Regions
-> - Recommendations at the resource, application, and architecture levels, prioritized against the business goals you define
+> - Ongoing analysis of your live AWS environment across your AWS accounts and commercial AWS Regions, with assessments refreshed on a schedule or on demand
+> - Recommendations at the resource, application, and architecture levels, prioritized against your business goals, impact, and effort
 > - Cross-pillar impact and trade-off analysis for each recommendation
-> - Ready-to-deploy remediation, such as updated IaC code, AWS CLI commands, and guided console walkthroughs
-> - Builds on findings from existing AWS optimization services
+> - Ready-to-deploy remediation, such as updated IaC code, AWS CLI commands, and AWS Systems Manager runbooks for supported fixes
+> - Guided onboarding across your AWS Organization, shareable optimization profiles, and exportable reports
+> - Builds on findings from existing AWS optimization services, such as AWS Trusted Advisor
 >
-> **We encourage you to try the AWS Well-Architected Agent** from the [AWS Well-Architected console](https://console.aws.amazon.com/wellarchitected/home), or reach out to your AWS account team to learn more.
+> **We encourage you to try Well-Architected optimization.** Get started from the [AWS Well-Architected console](https://console.aws.amazon.com/wellarchitected/home), and explore [AWS Ops Agent](https://aws.amazon.com/ops-agent/), which integrates with Well-Architected optimization to bring these recommendations into your operations workflows. Well-Architected optimization is included at no additional cost with Business+, Enterprise, and Unified Operations support plans. You can also reach out to your AWS account team to learn more.
 >
-> **What this means for this project:** the Well-Architected IaC Analyzer will continue to be maintained, mainly for security patching. We encourage users to try the AWS Well-Architected Agent.
+> **What this means for this project:** the Well-Architected IaC Analyzer will continue to be maintained, mainly for security patching. We encourage users to try Well-Architected optimization.
 >
 > **Learn more:**
-> - [What's New: AWS Well-Architected Agent (Preview)](https://aws.amazon.com/about-aws/whats-new/2026/10/aws-well-architected-agent/)
-> - [AWS News Blog: Announcing AWS Well-Architected Agent (Preview)](https://aws.amazon.com/blogs/aws/announcing-aws-well-architected-agent-an-ai-powered-intelligence-to-optimize-your-cloud-environment-preview/)
-> - [AWS Documentation: What is AWS Well-Architected Agent (preview)?](https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent.html)
+> - [What's New: AWS Ops Agent integrates with Well-Architected optimization](https://aws.amazon.com/about-aws/whats-new/2026/12/well-architected-optimization/)
+> - [AWS Cloud Operations Blog: AWS Ops Agent: The Next Evolution of AWS DevOps Agent](https://aws.amazon.com/blogs/mt/aws-ops-agent-evolution-of-aws-devops-agent/)
+> - [AWS Ops Agent](https://aws.amazon.com/ops-agent/)
+> - [AWS Documentation: What is Well-Architected optimization (integrated with AWS Ops Agent)?](https://docs.aws.amazon.com/wellarchitected/latest/userguide/optimization.html)
+> - [AWS Documentation: Conducting architecture reviews (IaC templates)](https://docs.aws.amazon.com/wellarchitected/latest/userguide/optimization-architecture-reviews.html)
 
 ![solutions_diagram](/assets/wa_genai_app_diagram.png)
 

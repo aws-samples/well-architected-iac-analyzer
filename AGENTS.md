@@ -37,11 +37,14 @@ It ships as **three deliverables that must stay consistent**:
 Upstream: `https://github.com/aws-samples/well-architected-iac-analyzer` (branch `main`).
 Dependabot PRs are the normal dependency-update path — versions are pinned everywhere.
 
-**Project status (Oct 2026):** AWS announced the **AWS Well-Architected Agent** (public preview,
-1 Oct 2026), a managed AWS service that covers this project's core IaC-review capability and more.
-This repo continues to be maintained **mainly for security patching**, so expect maintenance-oriented
-changes (security fixes, dependency bumps, new Bedrock model support). The announcement notice at the
-top of `README.md` (above "Description") must stay in place.
+**Project status (Dec 2026):** On 2 Dec 2026 AWS announced that **AWS Ops Agent** (formerly AWS
+DevOps Agent) integrates with **Well-Architected optimization**, a service provided by AWS Support
+that covers this project's core IaC-review capability and more. This repo continues to be maintained
+**mainly for security patching**, so expect maintenance-oriented changes (security fixes, dependency
+bumps, new Bedrock model support). The announcement notice at the top of `README.md` (above
+"Description") must stay in place. When editing it, use the official naming: lead with AWS Ops Agent,
+use the descriptor "AWS Ops Agent integrates with Well-Architected optimization" (never "provides"),
+and do not present Well-Architected optimization as a standalone agent.
 
 ---
 
@@ -74,7 +77,7 @@ is required for local dev.
 well-architected-iac-analyzer/
 ├── AGENTS.md                                   ← This file: agent-facing entry point and architecture reference.
 ├── CLAUDE.md                                   ← Claude Code entry point; contains only `@AGENTS.md` so this file stays the single source of truth.
-├── README.md                                   ← End-user docs: AWS Well-Architected Agent announcement notice (top), features, 3 deployment options, CFN parameters, config.ini options, clean-up, local dev.
+├── README.md                                   ← End-user docs: AWS Ops Agent / Well-Architected optimization announcement notice (top), features, 3 deployment options, CFN parameters, config.ini options, clean-up, local dev.
 ├── CONTRIBUTING.md                             ← Standard aws-samples contribution/PR/security-reporting guidelines.
 ├── CODE_OF_CONDUCT.md                          ← Amazon Open Source Code of Conduct pointer.
 ├── LICENSE                                     ← MIT No Attribution (MIT-0).
