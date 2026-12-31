@@ -40,7 +40,7 @@
     "uuid": "14.0.0"
   },
   "devDependencies": {
-    "@nestjs/cli": "11.0.24",
+    "@nestjs/cli": "12.1.0",
     "@nestjs/schematics": "11.1.0",
     "@types/adm-zip": "0.5.7",
     "@types/express": "5.0.6",
